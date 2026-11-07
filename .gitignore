@@ -1,0 +1,12 @@
+node_modules/
+tools/n8n/node_modules/
+tools/n8n/install.log
+.n8n/
+.n8n-test/
+.runtime/
+.env
+*.log
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
