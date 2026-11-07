@@ -59,7 +59,9 @@ export async function startStack(mode: StackMode, options: { log?: (line: string
     const state = readState(stateFile)
     let apiKey = state.apiKey ?? ''
     if (!apiKey || !(await new N8nPublicApi(settings.n8nUrl, apiKey).isValid())) {
-      apiKey = await session.createApiKey(`automation-pack-${mode}`)
+      // n8n refuses a second key with the same label, and an older key can outlive state.json (a deleted
+      // .runtime/ folder, a restored database), so every new key gets its own label.
+      apiKey = await session.createApiKey(`automation-pack-${mode}-${new Date().toISOString()}`)
       writeFileSync(stateFile, JSON.stringify({ apiKey }, null, 2))
       log('created an n8n API key for the harness and the error workflow')
     }
