@@ -10,6 +10,7 @@
   },
   "scripts": {
     "mocks": "node src/mocks/main.ts",
+    "prompt-check": "node scripts/prompt-check.ts",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:unit": "vitest run --project unit"
