@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mock services inspector · n8n AI Automation Pack</title>
+    <link rel="stylesheet" href="/__inspector/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="topbar">
+      <div class="brand">
+        <span class="badge" aria-label="Demo mode">DEMO</span>
+        <h1>Mock services inspector</h1>
+      </div>
+      <p class="tagline">Everything the n8n workflows sent to the stand-in CRM, Sheets, Slack, Telegram, Meta Ads, mail and LLM APIs.</p>
+    </header>
+
+    <main id="main">
+      <section class="toolbar" aria-label="Controls">
+        <div class="field">
+          <label for="service-filter">Service</label>
+          <select id="service-filter">
+            <option value="">All services</option>
+            <option value="crm">CRM</option>
+            <option value="sheets">Sheets</option>
+            <option value="slack">Slack</option>
+            <option value="telegram">Telegram</option>
+            <option value="meta">Meta Ads</option>
+            <option value="mail">Mail</option>
+            <option value="llm">LLM</option>
+          </select>
+        </div>
+        <label class="toggle">
+          <input type="checkbox" id="auto-refresh" checked />
+          <span>Refresh every 3 s</span>
+        </label>
+        <button type="button" id="refresh" class="button">Refresh now</button>
+        <button type="button" id="reset" class="button danger">Reset demo data</button>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </section>
+
+      <section aria-labelledby="counts-title">
+        <h2 id="counts-title" class="visually-hidden">Requests per service</h2>
+        <ul id="counts" class="counts"></ul>
+      </section>
+
+      <div class="tabs" role="tablist" aria-label="Views">
+        <button type="button" role="tab" id="tab-requests" aria-controls="panel-requests" aria-selected="true">Request log</button>
+        <button type="button" role="tab" id="tab-crm" aria-controls="panel-crm" aria-selected="false" tabindex="-1">CRM</button>
+        <button type="button" role="tab" id="tab-sheets" aria-controls="panel-sheets" aria-selected="false" tabindex="-1">Sheets</button>
+        <button type="button" role="tab" id="tab-messages" aria-controls="panel-messages" aria-selected="false" tabindex="-1">Slack &amp; Telegram</button>
+        <button type="button" role="tab" id="tab-mail" aria-controls="panel-mail" aria-selected="false" tabindex="-1">Mail</button>
+        <button type="button" role="tab" id="tab-llm" aria-controls="panel-llm" aria-selected="false" tabindex="-1">LLM calls</button>
+      </div>
+
+      <section role="tabpanel" id="panel-requests" aria-labelledby="tab-requests" tabindex="0">
+        <div id="requests" class="request-list"></div>
+      </section>
+      <section role="tabpanel" id="panel-crm" aria-labelledby="tab-crm" tabindex="0" hidden></section>
+      <section role="tabpanel" id="panel-sheets" aria-labelledby="tab-sheets" tabindex="0" hidden></section>
+      <section role="tabpanel" id="panel-messages" aria-labelledby="tab-messages" tabindex="0" hidden></section>
+      <section role="tabpanel" id="panel-mail" aria-labelledby="tab-mail" tabindex="0" hidden></section>
+      <section role="tabpanel" id="panel-llm" aria-labelledby="tab-llm" tabindex="0" hidden></section>
+    </main>
+
+    <footer class="footer">
+      <p>Local demo only. Data lives in memory and resets when the mock server restarts. API: <code>/__inspector/api/requests</code>, <code>/__inspector/api/state</code>.</p>
+    </footer>
+    <script type="module" src="/__inspector/app.js"></script>
+  </body>
+</html>
