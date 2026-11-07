@@ -103,6 +103,13 @@ describe('provider selection', () => {
     expect(providerFromEnv({ OPENAI_API_KEY: 'o' })).toMatchObject({ name: 'openai', model: 'gpt-5-mini' })
   })
 
+  it('treats an empty LLM_PROVIDER, as copied from .env.example, as not set', () => {
+    const copied = { LLM_PROVIDER: '', ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '', ANTHROPIC_BASE_URL: '', OPENAI_BASE_URL: '' }
+    expect(providerFromEnv(copied)).toMatchObject({ name: 'anthropic', demo: true })
+    expect(providerFromEnv({ ...copied, ANTHROPIC_API_KEY: 'a' })).toMatchObject({ name: 'anthropic', demo: false })
+    expect(providerFromEnv({ ...copied, LLM_PROVIDER: ' OpenAI ', OPENAI_API_KEY: 'o' })).toMatchObject({ name: 'openai' })
+  })
+
   it('fails clearly when a provider is forced without its key', () => {
     expect(() => providerFromEnv({ LLM_PROVIDER: 'anthropic' })).toThrow('ANTHROPIC_API_KEY')
     expect(() => providerFromEnv({ LLM_PROVIDER: 'other' })).toThrow('Unknown LLM_PROVIDER')
