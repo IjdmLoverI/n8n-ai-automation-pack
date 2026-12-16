@@ -14,6 +14,7 @@
     "mocks": "node src/mocks/main.ts",
     "demo": "node scripts/demo.ts",
     "prompt-check": "node scripts/prompt-check.ts",
+    "screenshots": "node scripts/screenshots.ts",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:unit": "vitest run --project unit"
