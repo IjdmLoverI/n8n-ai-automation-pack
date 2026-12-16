@@ -1,0 +1,10 @@
+{
+  "from": "invoices@kestrel-hosting.test",
+  "subject": "Your November invoice",
+  "text": "Invoice attached.",
+  "attachments": [
+    {
+      "sampleInvoice": "kestrel"
+    }
+  ]
+}

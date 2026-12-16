@@ -1,0 +1,6 @@
+{
+  "service": "sheets",
+  "status": "reset",
+  "times": 2,
+  "pathIncludes": "Leads"
+}

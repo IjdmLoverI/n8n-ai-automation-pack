@@ -9,6 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "build:workflows": "node scripts/build-workflows.ts",
     "mocks": "node src/mocks/main.ts",
     "prompt-check": "node scripts/prompt-check.ts",
     "lint": "eslint .",

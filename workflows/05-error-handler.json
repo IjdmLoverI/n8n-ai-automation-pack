@@ -1,0 +1,484 @@
+{
+  "id": "packErrorHandler",
+  "name": "Global error handler",
+  "active": false,
+  "nodes": [
+    {
+      "name": "About this workflow",
+      "position": [
+        -48,
+        -396
+      ],
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Global error handler\nSet as the error workflow of every workflow in the pack.\n- **Transient failures** (connection refused or reset, 429, 503): waits with exponential backoff and retries the failed execution from the failed node through the n8n API, up to the configured number of attempts.\n- **Everything else**, or when retries run out: adds a row to the *DeadLetter* sheet and alerts Slack and Telegram with a link to the execution.",
+        "width": 620,
+        "height": 240,
+        "color": 2
+      },
+      "id": "d425bd64-904b-4954-a7df-3b9773f62f45"
+    },
+    {
+      "name": "On workflow error",
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "5244068c-af6e-4b90-ab84-852bfbd718f0"
+    },
+    {
+      "name": "Load settings",
+      "position": [
+        240,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Settings for this workflow. On self-hosted n8n they come from environment variables\n// (see .env.example). On n8n Cloud, replace each $env.NAME below with the literal value.\nconst settings = {\n  sheetsBaseUrl: $env.SHEETS_BASE_URL,\n  spreadsheetId: $env.SHEETS_SPREADSHEET_ID,\n  slackWebhookUrl: $env.SLACK_WEBHOOK_URL,\n  telegramChatId: $env.TELEGRAM_CHAT_ID,\n  n8nApiBaseUrl: $env.N8N_API_BASE_URL,\n  retryBaseSeconds: Number($env.ERROR_RETRY_BASE_SECONDS),\n  retryMaxAttempts: Number($env.ERROR_RETRY_MAX_ATTEMPTS),\n};\n\nconst optional = [];\nconst missing = Object.entries(settings)\n  .filter(([key, value]) => !optional.includes(key) && (value === undefined || value === '' || Number.isNaN(value)))\n  .map(([key]) => key);\nif (missing.length) {\n  throw new Error('Missing settings: ' + missing.join(', ') + '. Set the environment variables or edit this node.');\n}\n\nreturn $input.all().map((item) => ({ json: { ...item.json, settings }, binary: item.binary }));"
+      },
+      "id": "637f5677-3996-4458-a4d8-f2f576c7fcad"
+    },
+    {
+      "name": "Classify failure",
+      "position": [
+        480,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Retry only when it is safe:\n// - the request certainly did not take effect: the connection was refused or dropped before a reply,\n//   or the service answered 429 (too many requests) or 503 (unavailable);\n// - or the failed request was a read (GET), which can be repeated whatever happened.\n// A 5xx or a timeout after a write may have gone through already, so that goes to the dead-letter log.\nconst { execution = {}, workflow = {} } = $('On workflow error').first().json;\nconst error = execution.error ?? {};\n// n8n puts the HTTP status or the network error code (ECONNRESET, ...) into httpCode.\nconst code = String(error.httpCode ?? '');\nconst method = String(error.context?.request?.method ?? '').toUpperCase();\nconst text = [error.message, error.description].filter(Boolean).join(' ');\n\nconst notProcessed =\n  ['ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN', 'EPIPE', '429', '503'].includes(code) ||\n  /refused the connection|closed unexpectedly|socket hang up|too many requests|service unavailable/i.test(text);\nconst ambiguous = ['500', '502', '504', 'ETIMEDOUT', 'ECONNABORTED', 'ESOCKETTIMEDOUT'].includes(code) || /timed out|timeout/i.test(text);\nconst safeRead = ambiguous && ['GET', 'HEAD'].includes(method);\nconst retryable = (notProcessed || safeRead) && execution.mode !== 'manual';\n\nreturn [{\n  json: {\n    workflowId: workflow.id ?? '',\n    workflowName: workflow.name ?? 'unknown workflow',\n    executionId: String(execution.id ?? ''),\n    // Retries of a retry always restart from the original failed run.\n    rootExecutionId: String(execution.retryOf ?? execution.id ?? ''),\n    executionUrl: execution.url ?? '',\n    node: execution.lastNodeExecuted ?? error.node?.name ?? 'unknown node',\n    message: String(error.message ?? 'Unknown error').slice(0, 500),\n    retryable,\n    reason: retryable ? 'transient' : ambiguous ? 'ambiguous failure: check for duplicates before re-running' : 'permanent error',\n  },\n}];"
+      },
+      "id": "d99623e9-e75a-43cd-a4fc-dd5d3fe6afcd"
+    },
+    {
+      "name": "n8n API: list failed runs",
+      "position": [
+        720,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load settings').first().json.settings.n8nApiBaseUrl }}/executions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "workflowId",
+              "value": "={{ $json.workflowId }}"
+            },
+            {
+              "name": "status",
+              "value": "error"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "packCredN8nApiKy",
+          "name": "Pack - n8n API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "b755283c-10d3-463f-a940-c1b2b589c8fc"
+    },
+    {
+      "name": "Count attempts",
+      "position": [
+        960,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Attempts are counted from n8n itself (failed runs whose retryOf is the original run), so the\n// retry loop keeps working even when the service that failed is the spreadsheet.\nconst f = $('Classify failure').first().json;\nconst maxAttempts = $('Load settings').first().json.settings.retryMaxAttempts;\nconst baseSeconds = $('Load settings').first().json.settings.retryBaseSeconds;\nconst execution = $('On workflow error').first().json.execution ?? {};\nconst retries = new Set(($json.data ?? []).filter((run) => String(run.retryOf ?? '') === f.rootExecutionId).map((run) => String(run.id)));\nif (execution.retryOf) retries.add(String(execution.id));\nconst attempts = retries.size;\nconst retry = f.retryable && attempts < maxAttempts;\nreturn [{\n  json: {\n    ...f,\n    attempts,\n    retry,\n    delaySeconds: baseSeconds * 2 ** attempts,\n    reason: f.retryable && !retry ? 'gave up after ' + attempts + ' retries' : f.reason,\n  },\n}];"
+      },
+      "id": "641a0e4a-3487-4b9d-af38-8bec47022897"
+    },
+    {
+      "name": "Retry?",
+      "position": [
+        1200,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "bad96b69-625b-4c6b-a7c3-3eff42da17d5",
+              "leftValue": "={{ $json.retry }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "4e7b9582-9074-410f-ae1c-13091fed7626"
+    },
+    {
+      "name": "Sheets: log retry",
+      "position": [
+        1440,
+        -108
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load settings').first().json.settings.sheetsBaseUrl }}/v4/spreadsheets/{{ $('Load settings').first().json.settings.spreadsheetId }}/values/{{ encodeURIComponent('RetryLog!A:H') }}:append",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "valueInputOption",
+              "value": "RAW"
+            },
+            {
+              "name": "insertDataOption",
+              "value": "INSERT_ROWS"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [[$now.toISO(), $json.rootExecutionId, $json.executionId, $json.workflowName, $json.node, $json.attempts + 1, $json.delaySeconds, $json.message]] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "packCredSheetsTk",
+          "name": "Pack - Google Sheets token"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "1548afa4-b3ee-42fe-a15c-73ec9f83dc8b"
+    },
+    {
+      "name": "Back off",
+      "position": [
+        1680,
+        -108
+      ],
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "webhookId": "819132a8-50c0-4286-a6a4-55177113cb62",
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{ $('Count attempts').first().json.delaySeconds }}",
+        "unit": "seconds"
+      },
+      "id": "27c982f9-4e1d-4e1d-a789-1b1af204e2a6"
+    },
+    {
+      "name": "n8n API: retry execution",
+      "position": [
+        1920,
+        -108
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load settings').first().json.settings.n8nApiBaseUrl }}/executions/{{ $('Count attempts').first().json.rootExecutionId }}/retry",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ 'retry-' + $('Count attempts').first().json.rootExecutionId + '-' + ($('Count attempts').first().json.attempts + 1) }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ loadWorkflow: true }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "packCredN8nApiKy",
+          "name": "Pack - n8n API key"
+        }
+      },
+      "id": "8fdf1134-ac48-4eee-a597-059be9014b1b"
+    },
+    {
+      "name": "Write alert",
+      "position": [
+        1440,
+        144
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const f = $json;\nconst esc = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn [{\n  json: {\n    ...f,\n    slack: {\n      text: 'Workflow failed: ' + f.workflowName,\n      blocks: [\n        { type: 'section', text: { type: 'mrkdwn', text: '*Workflow failed:* ' + f.workflowName + '\\n*Node:* ' + f.node + '\\n*Error:* ' + f.message + '\\n*Why not retried:* ' + f.reason } },\n        { type: 'section', text: { type: 'mrkdwn', text: '<' + f.executionUrl + '|Open execution ' + f.executionId + '>' } },\n      ],\n    },\n    telegram: '<b>Workflow failed:</b> ' + esc(f.workflowName) + '\\n<b>Node:</b> ' + esc(f.node) + '\\n' + esc(f.message) + '\\n' + esc(f.reason) + '\\n<a href=\"' + esc(f.executionUrl) + '\">Open execution ' + esc(f.executionId) + '</a>',\n  },\n}];"
+      },
+      "id": "4fe78794-686b-4e69-aece-b02c95a6e9c3"
+    },
+    {
+      "name": "Sheets: dead-letter log",
+      "position": [
+        1680,
+        144
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load settings').first().json.settings.sheetsBaseUrl }}/v4/spreadsheets/{{ $('Load settings').first().json.settings.spreadsheetId }}/values/{{ encodeURIComponent('DeadLetter!A:I') }}:append",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "valueInputOption",
+              "value": "RAW"
+            },
+            {
+              "name": "insertDataOption",
+              "value": "INSERT_ROWS"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [[$now.toISO(), $json.workflowId, $json.workflowName, $json.executionId, $json.executionUrl, $json.node, $json.message, $json.reason, $json.attempts]] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "packCredSheetsTk",
+          "name": "Pack - Google Sheets token"
+        }
+      },
+      "id": "6e832caf-9f6e-4ae8-a603-d23fc701ff85"
+    },
+    {
+      "name": "Slack: failure alert",
+      "position": [
+        1920,
+        144
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load settings').first().json.settings.slackWebhookUrl }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Write alert').first().json.slack) }}",
+        "options": {}
+      },
+      "id": "c619bcc8-9829-4d26-a078-601a3a7adefa"
+    },
+    {
+      "name": "Telegram: failure alert",
+      "position": [
+        2160,
+        144
+      ],
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "parameters": {
+        "chatId": "={{ $('Load settings').first().json.settings.telegramChatId }}",
+        "text": "={{ $('Write alert').first().json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "packCredTelegram",
+          "name": "Pack - Telegram bot"
+        }
+      },
+      "id": "52368b3e-f776-4ad7-a484-3be237c8d2cb"
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Load settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load settings": {
+      "main": [
+        [
+          {
+            "node": "Classify failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify failure": {
+      "main": [
+        [
+          {
+            "node": "n8n API: list failed runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "n8n API: list failed runs": {
+      "main": [
+        [
+          {
+            "node": "Count attempts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count attempts": {
+      "main": [
+        [
+          {
+            "node": "Retry?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry?": {
+      "main": [
+        [
+          {
+            "node": "Sheets: log retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Write alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets: log retry": {
+      "main": [
+        [
+          {
+            "node": "Back off",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Back off": {
+      "main": [
+        [
+          {
+            "node": "n8n API: retry execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write alert": {
+      "main": [
+        [
+          {
+            "node": "Sheets: dead-letter log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets: dead-letter log": {
+      "main": [
+        [
+          {
+            "node": "Slack: failure alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: failure alert": {
+      "main": [
+        [
+          {
+            "node": "Telegram: failure alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "pack-ops"
+    }
+  ]
+}
