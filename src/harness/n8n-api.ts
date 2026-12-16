@@ -5,23 +5,62 @@ import type { OwnerAccount } from './env.ts'
  * (owner account, API key) and the public API for activation and executions.
  */
 
+export interface ClientOptions {
+  fetch?: typeof fetch
+  /** How long 503 answers are retried before the request gives up. */
+  retryForMs?: number
+}
+
+export class N8nApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'N8nApiError'
+    this.status = status
+  }
+}
+
+const DEFAULT_RETRY_MS = 180_000
+
+/**
+ * fetch that waits out 503 answers. Right after a start n8n can answer "Database is not ready!" for a
+ * while when its first database ping times out, which happens on a slow or busy machine.
+ */
+export async function fetchPast503(fetchImpl: typeof fetch, url: string, init: RequestInit, retryForMs: number): Promise<Response> {
+  const deadline = Date.now() + retryForMs
+  let delay = 500
+  for (;;) {
+    const res = await fetchImpl(url, init)
+    if (res.status !== 503 || Date.now() + delay > deadline) return res
+    await res.arrayBuffer().catch(() => undefined)
+    await new Promise((r) => setTimeout(r, delay))
+    delay = Math.min(delay * 2, 5000)
+  }
+}
+
 export class N8nRestSession {
   private cookie = ''
   private readonly baseUrl: string
+  private readonly fetchImpl: typeof fetch
+  private readonly retryForMs: number
 
-  constructor(baseUrl: string) {
+  constructor(baseUrl: string, options: ClientOptions = {}) {
     this.baseUrl = baseUrl
+    this.fetchImpl = options.fetch ?? fetch
+    this.retryForMs = options.retryForMs ?? DEFAULT_RETRY_MS
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
-    const res = await fetch(`${this.baseUrl}/rest${path}`, {
+    const init: RequestInit = {
       method,
       headers: {
         'content-type': 'application/json',
         ...(this.cookie ? { cookie: this.cookie } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-    })
+    }
+    const res = await fetchPast503(this.fetchImpl, `${this.baseUrl}/rest${path}`, init, this.retryForMs)
     const setCookie = res.headers.getSetCookie().find((c) => c.startsWith('n8n-auth='))
     if (setCookie) this.cookie = setCookie.split(';')[0] ?? ''
     const text = await res.text()
@@ -78,29 +117,36 @@ export interface ExecutionSummary {
 export class N8nPublicApi {
   private readonly baseUrl: string
   private readonly apiKey: string
+  private readonly fetchImpl: typeof fetch
+  private readonly retryForMs: number
 
-  constructor(baseUrl: string, apiKey: string) {
+  constructor(baseUrl: string, apiKey: string, options: ClientOptions = {}) {
     this.baseUrl = baseUrl
     this.apiKey = apiKey
+    this.fetchImpl = options.fetch ?? fetch
+    this.retryForMs = options.retryForMs ?? DEFAULT_RETRY_MS
   }
 
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(`${this.baseUrl}/api/v1${path}`, {
+    const init: RequestInit = {
       method,
       headers: { 'x-n8n-api-key': this.apiKey, accept: 'application/json', 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-    })
+    }
+    const res = await fetchPast503(this.fetchImpl, `${this.baseUrl}/api/v1${path}`, init, this.retryForMs)
     const text = await res.text()
-    if (!res.ok) throw new Error(`n8n API ${method} ${path} -> ${res.status}: ${text}`)
+    if (!res.ok) throw new N8nApiError(`n8n API ${method} ${path} -> ${res.status}: ${text}`, res.status)
     return (text ? JSON.parse(text) : undefined) as T
   }
 
+  /** False only when n8n rejects the key; any other failure is thrown instead of being taken for a bad key. */
   async isValid(): Promise<boolean> {
     try {
       await this.request('GET', '/workflows?limit=1')
       return true
-    } catch {
-      return false
+    } catch (error) {
+      if (error instanceof N8nApiError && (error.status === 401 || error.status === 403)) return false
+      throw error
     }
   }
 
@@ -113,7 +159,7 @@ export class N8nPublicApi {
     try {
       await this.request('POST', `/workflows/${workflowId}/unpublish`, {})
     } catch (error) {
-      if (!/404/.test((error as Error).message)) throw error
+      if (!(error instanceof N8nApiError && error.status === 404)) throw error
     }
   }
 

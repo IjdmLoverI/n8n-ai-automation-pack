@@ -11,7 +11,8 @@ export * from './types.ts'
  * (still through the official Anthropic SDK, only the base URL and key differ).
  */
 export function providerFromEnv(env: NodeJS.ProcessEnv = process.env, fetchImpl?: typeof fetch): LlmProvider {
-  const requested = env.LLM_PROVIDER?.toLowerCase()
+  // An empty value (LLM_PROVIDER= as in .env.example) means "not set".
+  const requested = env.LLM_PROVIDER?.trim().toLowerCase() || undefined
   const choice = requested ?? (env.ANTHROPIC_API_KEY ? 'anthropic' : env.OPENAI_API_KEY ? 'openai' : 'demo')
 
   switch (choice) {
