@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, types, static and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:static
+      - run: npm run test:unit
+
+  e2e:
+    name: End-to-end (n8n + mocks)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Cache n8n runtime
+        id: n8n-cache
+        uses: actions/cache@v4
+        with:
+          path: tools/n8n/node_modules
+          key: n8n-${{ runner.os }}-${{ hashFiles('tools/n8n/package-lock.json') }}
+      - if: steps.n8n-cache.outputs.cache-hit != 'true'
+        run: npm run setup:n8n
+      - run: npm test
+      - name: Keep n8n logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-runtime
+          path: .runtime/test/
+          retention-days: 7
+
+  ui:
+    name: Inspector UI (Playwright + axe)
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:ui
+        env:
+          PW_CHANNEL: chrome
