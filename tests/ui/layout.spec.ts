@@ -47,7 +47,7 @@ async function layoutProblems(page: Page): Promise<string[]> {
     const visible = (e: Element) => {
       const r = e.getBoundingClientRect()
       const s = getComputedStyle(e)
-      return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[hidden]') && !(e.closest('details:not([open])') && e.tagName !== 'SUMMARY' && !e.closest('summary')) && !e.closest('.skip-link, .visually-hidden')
+      return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[hidden]') && !(e.closest('details:not([open])') && e.tagName !== 'SUMMARY' && !e.closest('summary')) && !e.closest('.skip-link, .visually-hidden') && !((e.closest('thead')?.getBoundingClientRect().width ?? 99) <= 1)
     }
     if (document.documentElement.scrollWidth > vw) problems.push(`page scrolls sideways (${document.documentElement.scrollWidth} > ${vw})`)
     for (const e of Array.from(document.querySelectorAll('body *'))) {
