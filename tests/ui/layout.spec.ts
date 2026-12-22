@@ -9,7 +9,7 @@ const TABS = ['Request log', 'CRM', 'Sheets', 'Slack & Telegram', 'Mail', 'LLM c
 const LONG_NAME = 'Maximiliana-Alexandra Featherstonehaugh-Cholmondeley-Wolfeschlegelsteinhausenbergerdorff'
 const LONG_TOKEN = 'x'.repeat(140)
 
-test.skip(({}, testInfo) => testInfo.project.name !== 'desktop', 'sizes are set explicitly below')
+test.skip((_fixtures, testInfo) => testInfo.project.name !== 'desktop', 'sizes are set explicitly below')
 
 async function fill(request: APIRequestContext) {
   await request.post('/__inspector/api/reset')
@@ -60,12 +60,12 @@ async function layoutProblems(page: Page): Promise<string[]> {
     }
     for (const group of ['.toolbar > *', '.tabs > *', '.counts > li', '.brand > *']) {
       const items = [...document.querySelectorAll(group)].filter(visible).map((e) => ({ e, r: e.getBoundingClientRect() }))
-      for (let i = 0; i < items.length; i++) {
-        for (let j = i + 1; j < items.length; j++) {
-          const a = items[i]!.r
-          const b = items[j]!.r
+      for (const [i, first] of items.entries()) {
+        for (const second of items.slice(i + 1)) {
+          const a = first.r
+          const b = second.r
           const overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
-          if (overlap) problems.push(`${name(items[i]!.e)} overlaps ${name(items[j]!.e)} in ${group}`)
+          if (overlap) problems.push(`${name(first.e)} overlaps ${name(second.e)} in ${group}`)
         }
       }
     }
