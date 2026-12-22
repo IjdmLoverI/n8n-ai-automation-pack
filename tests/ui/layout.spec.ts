@@ -9,7 +9,9 @@ const TABS = ['Request log', 'CRM', 'Sheets', 'Slack & Telegram', 'Mail', 'LLM c
 const LONG_NAME = 'Maximiliana-Alexandra Featherstonehaugh-Cholmondeley-Wolfeschlegelsteinhausenbergerdorff'
 const LONG_TOKEN = 'x'.repeat(140)
 
-test.skip((_fixtures, testInfo) => testInfo.project.name !== 'desktop', 'sizes are set explicitly below')
+test.beforeEach(({ isMobile }) => {
+  test.skip(isMobile, 'sizes are set explicitly below')
+})
 
 async function fill(request: APIRequestContext) {
   await request.post('/__inspector/api/reset')
@@ -48,7 +50,7 @@ async function layoutProblems(page: Page): Promise<string[]> {
       return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[hidden]') && !e.closest('.skip-link, .visually-hidden')
     }
     if (document.documentElement.scrollWidth > vw) problems.push(`page scrolls sideways (${document.documentElement.scrollWidth} > ${vw})`)
-    for (const e of document.querySelectorAll('body *')) {
+    for (const e of Array.from(document.querySelectorAll('body *'))) {
       if (!visible(e)) continue
       const r = e.getBoundingClientRect()
       if (r.right > vw + 0.5 || r.left < -0.5) problems.push(`${name(e)} sticks out of the window (${Math.round(r.left)}..${Math.round(r.right)} of ${vw})`)
@@ -59,7 +61,7 @@ async function layoutProblems(page: Page): Promise<string[]> {
       if (scrollsY) problems.push(`${name(e)} scrolls inside a small box (${e.scrollHeight} > ${e.clientHeight})`)
     }
     for (const group of ['.toolbar > *', '.tabs > *', '.counts > li', '.brand > *']) {
-      const items = [...document.querySelectorAll(group)].filter(visible).map((e) => ({ e, r: e.getBoundingClientRect() }))
+      const items = Array.from(document.querySelectorAll(group)).filter(visible).map((e) => ({ e, r: e.getBoundingClientRect() }))
       for (const [i, first] of items.entries()) {
         for (const second of items.slice(i + 1)) {
           const a = first.r
