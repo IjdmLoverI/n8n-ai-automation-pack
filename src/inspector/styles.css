@@ -258,7 +258,7 @@ details.request > summary .path {
 
 .request-body {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 12px;
   padding: 0 12px 12px;
 }
@@ -271,8 +271,6 @@ pre {
   font: 0.8rem/1.45 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 360px;
-  overflow: auto;
 }
 
 .table-wrap {
@@ -369,5 +367,72 @@ code {
   details.request > summary .time,
   details.request > summary .method {
     display: none;
+  }
+}
+
+/* Narrow screens: tables become stacked cards, so nothing scrolls sideways inside a box. */
+@media (max-width: 760px) {
+  .table-wrap {
+    overflow: visible;
+    background: transparent;
+    border: 0;
+  }
+
+  table,
+  tbody,
+  tr,
+  td,
+  caption {
+    display: block;
+    width: 100%;
+  }
+
+  caption {
+    padding: 4px 0 8px;
+  }
+
+  thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  tr {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    margin-bottom: 8px;
+    padding: 4px 0;
+  }
+
+  td {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    gap: 8px;
+    max-width: none;
+    border-top: 0;
+    padding: 4px 12px;
+  }
+
+  td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+}
+
+@media (max-width: 400px) {
+  td {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .toolbar .button,
+  .toolbar .field,
+  select {
+    width: 100%;
   }
 }

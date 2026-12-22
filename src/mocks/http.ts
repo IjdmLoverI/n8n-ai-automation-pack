@@ -100,9 +100,19 @@ export function text(status: number, body: string, contentType = 'text/plain; ch
   return { status, body, headers: { 'content-type': contentType } }
 }
 
-export async function readBody(req: IncomingMessage): Promise<Buffer> {
+/** Largest request body the mock server reads. Stops a stranger on a public demo from filling its memory. */
+export const MAX_BODY_BYTES = Number(process.env.MOCK_MAX_BODY_BYTES ?? 1_000_000)
+
+export class PayloadTooLargeError extends Error {}
+
+export async function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Buffer> {
   const chunks: Buffer[] = []
-  for await (const chunk of req) chunks.push(chunk as Buffer)
+  let size = 0
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length
+    if (size > maxBytes) throw new PayloadTooLargeError(`request body is larger than ${maxBytes} bytes`)
+    chunks.push(chunk as Buffer)
+  }
   return Buffer.concat(chunks)
 }
 

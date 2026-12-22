@@ -27,6 +27,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run test:static
       - run: npm run test:unit
+      - run: npm audit --omit=dev --audit-level=high
 
   e2e:
     name: End-to-end (n8n + mocks)
@@ -71,3 +72,38 @@ jobs:
       - run: npm run test:ui
         env:
           PW_CHANNEL: chrome
+
+  docker:
+    name: Docker image and compose smoke test
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo exactly as the README says
+        run: docker compose up -d --build
+      - name: Wait until the container is healthy
+        run: |
+          for i in $(seq 1 60); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q demo)")
+            echo "health: $status"
+            [ "$status" = healthy ] && exit 0
+            sleep 10
+          done
+          docker compose logs --tail 80 demo
+          exit 1
+      - name: Use the main feature over HTTP
+        run: |
+          curl -fsS -o /dev/null http://127.0.0.1:3202/__inspector/
+          curl -fsS -o /dev/null http://127.0.0.1:5679/form/lead-form
+          curl -fsS -X POST http://127.0.0.1:5679/webhook/lead-capture -H "content-type: application/json" -d @samples/01-lead-capture/hot-lead.json
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3202/__inspector/api/requests | grep -q '"service":"telegram"'; then echo "lead reached Telegram"; exit 0; fi
+            sleep 2
+          done
+          docker compose logs --tail 80 demo
+          exit 1
+      - name: Image size
+        run: docker image ls --format '{{.Repository}} {{.Size}}'
+      - if: always()
+        run: docker compose down -v

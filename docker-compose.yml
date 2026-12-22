@@ -1,0 +1,22 @@
+# One command: docker compose up
+# n8n editor, mock inspector and the hosted form come up on 127.0.0.1 only. No API keys are needed.
+services:
+  demo:
+    build: .
+    init: true
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      N8N_PORT: ${N8N_PORT:-5679}
+      MOCK_PORT: ${MOCK_PORT:-3202}
+      # Public demo: wipe what visitors left in the mock services every N minutes (0 = never).
+      DEMO_RESET_MINUTES: ${DEMO_RESET_MINUTES:-0}
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5679}:${N8N_PORT:-5679}"
+      - "127.0.0.1:${MOCK_PORT:-3202}:${MOCK_PORT:-3202}"
+    healthcheck:
+      test: ["CMD", "node", "scripts/healthcheck.ts"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 240s

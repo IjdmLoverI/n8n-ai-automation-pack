@@ -10,7 +10,7 @@ const SERVICE_LABELS = {
   llm: 'LLM',
 }
 
-const state = { requests: [], snapshot: null, timer: null }
+const state = { requests: [], snapshot: null, timer: null, seen: '', open: new Set() }
 const $ = (selector) => document.querySelector(selector)
 
 function el(tag, attrs = {}, ...children) {
@@ -43,7 +43,7 @@ function table(caption, headers, rows) {
       {},
       el('caption', {}, caption),
       el('thead', {}, el('tr', {}, headers.map((h) => el('th', { scope: 'col' }, h)))),
-      el('tbody', {}, rows.map((row) => el('tr', {}, row.map((cell) => el('td', {}, pretty(cell)))))),
+      el('tbody', {}, rows.map((row) => el('tr', {}, row.map((cell, i) => el('td', { 'data-label': headers[i] }, pretty(cell)))))),
     ),
   )
 }
@@ -69,7 +69,7 @@ function renderRequests() {
     ...list.slice(0, 300).map((r) =>
       el(
         'details',
-        { class: 'request' },
+        { class: 'request', 'data-seq': r.seq, open: state.open.has(r.seq) },
         el(
           'summary',
           {},
@@ -173,19 +173,28 @@ async function refresh() {
       fetch('/__inspector/api/requests').then((r) => r.json()),
       fetch('/__inspector/api/state').then((r) => r.json()),
     ])
-    state.requests = requests.requests
-    state.snapshot = snapshot.services
-    renderCounts()
-    renderRequests()
-    renderCrm(state.snapshot.crm)
-    renderSheets(state.snapshot.sheets)
-    renderMessages(state.snapshot.slack, state.snapshot.telegram)
-    renderMail(state.snapshot.mail)
-    renderLlm(state.snapshot.llm)
+    // Skip the redraw when nothing changed, so an opened request or a scrolled table stays as the user left it.
+    const seen = JSON.stringify([requests, snapshot])
+    if (seen !== state.seen) {
+      state.seen = seen
+      render(requests.requests, snapshot.services)
+    }
     $('#status').textContent = `Updated ${new Date().toLocaleTimeString()} · ${state.requests.length} requests`
   } catch (error) {
     $('#status').textContent = `Could not load data: ${error.message}`
   }
+}
+
+function render(requests, snapshot) {
+  state.requests = requests
+  state.snapshot = snapshot
+  renderCounts()
+  renderRequests()
+  renderCrm(state.snapshot.crm)
+  renderSheets(state.snapshot.sheets)
+  renderMessages(state.snapshot.slack, state.snapshot.telegram)
+  renderMail(state.snapshot.mail)
+  renderLlm(state.snapshot.llm)
 }
 
 function selectTab(tab, focus = true) {
@@ -218,6 +227,11 @@ function schedule() {
 }
 
 setupTabs()
+$('#requests').addEventListener('toggle', (event) => {
+  const seq = Number(event.target.dataset.seq)
+  if (event.target.open) state.open.add(seq)
+  else state.open.delete(seq)
+}, true)
 $('#service-filter').addEventListener('change', renderRequests)
 $('#auto-refresh').addEventListener('change', schedule)
 $('#refresh').addEventListener('click', refresh)

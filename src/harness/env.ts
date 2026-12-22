@@ -79,7 +79,7 @@ export function n8nProcessEnv(settings: HarnessSettings, env: NodeJS.ProcessEnv 
     DB_TYPE: 'sqlite',
     N8N_PORT: String(settings.n8nPort),
     N8N_HOST: 'localhost',
-    N8N_LISTEN_ADDRESS: '127.0.0.1',
+    N8N_LISTEN_ADDRESS: env.BIND_HOST ?? '127.0.0.1',
     N8N_PROTOCOL: 'http',
     N8N_EDITOR_BASE_URL: settings.n8nUrl,
     N8N_WEBHOOK_URL: `${settings.n8nUrl}/`,
@@ -104,6 +104,10 @@ export function n8nProcessEnv(settings: HarnessSettings, env: NodeJS.ProcessEnv 
     EXECUTIONS_DATA_SAVE_ON_ERROR: 'all',
     EXECUTIONS_DATA_SAVE_ON_SUCCESS: 'all',
     EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS: 'true',
+    // A public demo keeps no history for long, and a stranger cannot post a huge body.
+    EXECUTIONS_DATA_PRUNE: 'true',
+    EXECUTIONS_DATA_MAX_AGE: env.EXECUTIONS_DATA_MAX_AGE ?? '168',
+    N8N_PAYLOAD_SIZE_MAX: env.N8N_PAYLOAD_SIZE_MAX ?? '1',
     ...packSettingsEnv(settings, env),
   }
 }
