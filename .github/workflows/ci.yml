@@ -27,6 +27,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run test:static
       - run: npm run test:unit
+      - run: npm audit --omit=dev --audit-level=high
 
   e2e:
     name: End-to-end (n8n + mocks)
