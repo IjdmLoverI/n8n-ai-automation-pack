@@ -271,8 +271,6 @@ pre {
   font: 0.8rem/1.45 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 360px;
-  overflow: auto;
 }
 
 .table-wrap {
