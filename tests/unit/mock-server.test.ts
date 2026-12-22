@@ -254,3 +254,13 @@ describe('Inspector', () => {
     expect(String(page.body)).toContain('Mock services inspector')
   })
 })
+
+describe('public demo safety', () => {
+  it('refuses a request body above the size limit and keeps serving', async () => {
+    const big = await call('/slack/services/T0DEMO/B0DEMO/demo-webhook-secret', { method: 'POST', json: { text: 'x'.repeat(1_100_000) } })
+    expect(big.status).toBe(413)
+    expect(big.body.error).toBe('payload_too_large')
+    const small = await call('/slack/services/T0DEMO/B0DEMO/demo-webhook-secret', { method: 'POST', json: { text: 'hello' } })
+    expect(small.status).toBe(200)
+  })
+})

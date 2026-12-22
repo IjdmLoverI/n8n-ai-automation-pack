@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadDemoConfig, type DemoConfig } from '../shared/demo-config.ts'
-import { asRecord, json, parseBody, readBody, send, text, type MockResponse } from './http.ts'
+import { asRecord, json, parseBody, PayloadTooLargeError, readBody, send, text, type MockResponse } from './http.ts'
 import { cleanHeaders, Recorder, redactPath, SERVICES, type ServiceName } from './recorder.ts'
 import type { MockService } from './service.ts'
 import { createCrmService } from './services/crm.ts'
@@ -57,7 +57,7 @@ function summarize(response: MockResponse): unknown {
   return response.body
 }
 
-export async function startMockServer(options: { port?: number; config?: DemoConfig } = {}): Promise<MockServer> {
+export async function startMockServer(options: { port?: number; host?: string; config?: DemoConfig } = {}): Promise<MockServer> {
   const config = options.config ?? loadDemoConfig()
   const recorder = new Recorder()
   const services = createServices(config)
@@ -125,7 +125,15 @@ export async function startMockServer(options: { port?: number; config?: DemoCon
       return
     }
 
-    const raw = await readBody(req)
+    let raw: Buffer
+    try {
+      raw = await readBody(req)
+    } catch (error) {
+      if (!(error instanceof PayloadTooLargeError)) throw error
+      send(res, json(413, { error: 'payload_too_large', message: error.message }))
+      req.resume()
+      return
+    }
     const body = parseBody(raw, req.headers['content-type'])
 
     if (url.pathname.startsWith('/__inspector/api/')) {
@@ -183,7 +191,7 @@ export async function startMockServer(options: { port?: number; config?: DemoCon
   const port = options.port ?? config.mockPort
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
-    server.listen(port, '127.0.0.1', () => resolve())
+    server.listen(port, options.host ?? process.env.BIND_HOST ?? '127.0.0.1', () => resolve())
   })
   const address = server.address()
   const actualPort = typeof address === 'object' && address ? address.port : port
