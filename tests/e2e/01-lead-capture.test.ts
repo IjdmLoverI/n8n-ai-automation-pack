@@ -36,6 +36,8 @@ describe('lead capture', () => {
     const slack = state.slack.messages.filter((m) => m.via === 'webhook')
     expect(slack).toHaveLength(1)
     expect(slack[0]?.text).toContain('Hot lead')
+    const alert = (await mock.requests('slack')).find((r) => r.method === 'POST')
+    expect(alert?.body).toMatchObject({ unfurl_links: false, unfurl_media: false })
     expect(state.telegram.messages).toHaveLength(1)
     expect(state.telegram.messages[0]?.parse_mode).toBe('HTML')
     expect(state.telegram.messages[0]?.text).toContain('Fernbrook Dental Group (demo)')
@@ -97,6 +99,14 @@ describe('lead capture', () => {
     expect(res.status).toBe(400)
     expect(res.body.errors).toEqual(['email is missing or invalid', 'name is required', 'message is required'])
     expect(await mock.requests('llm')).toHaveLength(0)
+  })
+
+  it('stores text that looks like a formula as plain text', async () => {
+    const lead = { ...SAMPLE_PAYLOADS.leadCold, email: 'formula@example.test', name: '=HYPERLINK("x","open")' }
+    await postWebhook('lead-capture', lead)
+    expect((await leadRow(lead.email)).name).toBe(lead.name)
+    const append = (await mock.requests('sheets')).find((r) => r.path.includes('Leads'))
+    expect(append?.query.valueInputOption).toBe('RAW')
   })
 
   it('accepts leads from the hosted n8n form', async () => {

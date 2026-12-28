@@ -16,9 +16,9 @@ them and puts two sample invoices in the mock mailbox. Then:
 
 ```bash
 curl -X POST http://localhost:5679/webhook/lead-capture -H "content-type: application/json" -d @samples/01-lead-capture/hot-lead.json
-curl -X POST http://localhost:5679/webhook/invoice-inbox/check
-curl -X POST http://localhost:5679/webhook/support-ticket -H "content-type: application/json" -d @samples/03-support-triage/billing-en.json
-curl -X POST http://localhost:5679/webhook/ads-report/run -H "content-type: application/json" -d @samples/04-ads-report/run-for-date.json
+curl -X POST http://localhost:5679/webhook/invoice-inbox/check -H "x-webhook-key: demo-webhook-key"
+curl -X POST http://localhost:5679/webhook/support-ticket -H "x-webhook-key: demo-webhook-key" -H "content-type: application/json" -d @samples/03-support-triage/billing-en.json
+curl -X POST http://localhost:5679/webhook/ads-report/run -H "x-webhook-key: demo-webhook-key" -H "content-type: application/json" -d @samples/04-ads-report/run-for-date.json
 ```
 
 …and watch the results at <http://127.0.0.1:3202/__inspector/> or in the n8n editor at <http://localhost:5679>.

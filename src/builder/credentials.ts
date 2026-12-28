@@ -15,6 +15,7 @@ export const CREDENTIALS = {
   meta: { id: 'packCredMetaAdsT', name: 'Pack - Meta Marketing API token', type: 'httpHeaderAuth' },
   mail: { id: 'packCredMailApiT', name: 'Pack - Mail API token', type: 'httpHeaderAuth' },
   n8nApi: { id: 'packCredN8nApiKy', name: 'Pack - n8n API key', type: 'httpHeaderAuth' },
+  webhook: { id: 'packCredWebhookK', name: 'Pack - Webhook key', type: 'httpHeaderAuth' },
 } satisfies Record<string, CredentialRef>
 
 export type CredentialKey = keyof typeof CREDENTIALS

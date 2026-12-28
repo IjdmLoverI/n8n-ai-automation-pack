@@ -28,7 +28,8 @@ Both ports are published on `127.0.0.1` only. Put a reverse proxy (Caddy, nginx)
 
 - **Inspector** (`MOCK_PORT`, path `/__inspector/`): safe to show. Secrets are redacted in the request log.
   Leave `/__inspector/api/reset` reachable only if you accept that any visitor can clear the data.
-- **Webhooks and the form** (`N8N_PORT`, paths `/webhook/*`, `/form/*`): the workflows a visitor can trigger.
+- **Webhooks and forms** (`N8N_PORT`, paths `/webhook/*`, `/form/*`, `/form-waiting/*`): the workflows a visitor
+  can trigger. All but the lead form need the `x-webhook-key` header; the demo key is in the README.
   Add a rate limit in the proxy (for example 30 requests a minute per address).
 - **n8n editor** (`N8N_PORT`, everything else): protected by the demo owner login, whose password is in the
   README. Do not expose it to strangers; they could edit the workflows. Show the editor in a call or with

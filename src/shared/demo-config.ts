@@ -15,6 +15,7 @@ export interface DemoConfig {
     mail: string
     anthropic: string
     openai: string
+    webhook: string
   }
   telegramChatId: string
   spreadsheetId: string
@@ -36,6 +37,7 @@ export function loadDemoConfig(env: NodeJS.ProcessEnv = process.env): DemoConfig
       mail: env.DEMO_MAIL_TOKEN ?? 'demo-mail-token',
       anthropic: env.DEMO_ANTHROPIC_KEY ?? 'demo-anthropic-key',
       openai: env.DEMO_OPENAI_KEY ?? 'demo-openai-key',
+      webhook: env.DEMO_WEBHOOK_KEY ?? 'demo-webhook-key',
     },
     telegramChatId: env.TELEGRAM_CHAT_ID ?? '-1001234567890',
     spreadsheetId: env.SHEETS_SPREADSHEET_ID ?? 'demo-ops-workbook',

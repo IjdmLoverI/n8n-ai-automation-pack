@@ -6,7 +6,23 @@ import { credential, stableUuid, type NodeSpec, type WorkflowBuilder } from './w
 
 type Position = [number, number]
 
-export function webhook(name: string, position: Position, options: { path: string; method?: 'GET' | 'POST'; respond: 'immediately' | 'responseNode' | 'lastNode' }): NodeSpec {
+/** Expression that escapes a value for Slack text, so outside text cannot ping a channel or fake a link. */
+export function slackEscape(expression: string): string {
+  return `String(${expression}).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')`
+}
+
+/** Fields of every Slack message: no previews, so Slack does not open the links in it. */
+export const SLACK_NO_PREVIEWS = 'unfurl_links: false, unfurl_media: false'
+
+export interface WebhookOptions {
+  path: string
+  method?: 'GET' | 'POST'
+  respond: 'immediately' | 'responseNode'
+  /** Callers must send the header stored in the "Pack - Webhook key" credential. */
+  requireKey?: boolean
+}
+
+export function webhook(name: string, position: Position, options: WebhookOptions): NodeSpec {
   return {
     name,
     position,
@@ -16,12 +32,14 @@ export function webhook(name: string, position: Position, options: { path: strin
     parameters: {
       httpMethod: options.method ?? 'POST',
       path: options.path,
+      ...(options.requireKey ? { authentication: 'headerAuth' } : {}),
       responseMode: options.respond === 'immediately' ? 'onReceived' : options.respond,
       options:
         options.respond === 'immediately'
           ? { responseCode: { values: { responseCode: 'customCode', customCode: 202 } }, responseData: '{"status":"accepted"}' }
           : {},
     },
+    ...(options.requireKey ? { credentials: credential(CREDENTIALS.webhook) } : {}),
   }
 }
 

@@ -43,9 +43,9 @@ Hosted form     ${n8n}/form/lead-form
 
 Try it:
   curl -X POST ${n8n}/webhook/lead-capture -H "content-type: application/json" -d @samples/01-lead-capture/hot-lead.json
-  curl -X POST ${n8n}/webhook/invoice-inbox/check
-  curl -X POST ${n8n}/webhook/support-ticket -H "content-type: application/json" -d @samples/03-support-triage/billing-en.json
-  curl -X POST ${n8n}/webhook/ads-report/run -H "content-type: application/json" -d @samples/04-ads-report/run-for-date.json
+  curl -X POST ${n8n}/webhook/invoice-inbox/check -H "x-webhook-key: ${settings.demo.tokens.webhook}"
+  curl -X POST ${n8n}/webhook/support-ticket -H "x-webhook-key: ${settings.demo.tokens.webhook}" -H "content-type: application/json" -d @samples/03-support-triage/billing-en.json
+  curl -X POST ${n8n}/webhook/ads-report/run -H "x-webhook-key: ${settings.demo.tokens.webhook}" -H "content-type: application/json" -d @samples/04-ads-report/run-for-date.json
 
 Press Ctrl+C to stop.`)
 

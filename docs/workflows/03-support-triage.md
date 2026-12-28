@@ -11,15 +11,19 @@ File: [`workflows/03-support-triage.json`](../../workflows/03-support-triage.jso
    (refunds for duplicate charges, reshipping late parcels, account changes only from the registered address).
 4. **Route ticket** (Switch) picks the Slack channel: high or critical urgency to the urgent channel,
    billing to the billing channel, everything else to the support channel.
-5. The ticket summary is posted with `chat.postMessage`; the draft goes into its thread with **approve** and
-   **reject** links. A Slack answer with `ok: false` stops the run with an error, so it reaches the error workflow.
-6. **Wait for approval** pauses the execution until a link is opened (signed n8n resume URL), for up to 48 hours.
+5. The ticket summary is posted with `chat.postMessage`; the draft goes into its thread with a link to a review
+   form. Link previews are off. A Slack answer with `ok: false` stops the run with an error, so it reaches the
+   error workflow.
+6. **Wait for approval** pauses the execution for up to 48 hours. The link (signed n8n resume URL) opens a form with
+   the draft and the choice **Approve and send** or **Reject**. Only submitting the form decides; opening the link
+   does not. The first answer counts, later ones change nothing.
 7. Approved: the reply is emailed to the customer and the thread gets a note. Rejected or expired: nothing is
-   sent and the thread says so. The reviewer sees a short confirmation page.
+   sent and the thread says so.
 
 ## Trigger
 
 `POST /webhook/support-ticket` with JSON: `customer_email` and `body` (required), `subject`, `customer_name`, `id`.
+The caller must send the `X-Webhook-Key` header; without it n8n answers `403`.
 
 ## Settings
 
@@ -32,6 +36,7 @@ File: [`workflows/03-support-triage.json`](../../workflows/03-support-triage.jso
 | Pack - Anthropic | Anthropic | triage and reply draft |
 | Pack - Slack bot token | Header Auth (`Authorization: Bearer xoxb-…`) | ticket and thread messages |
 | Pack - Mail API token | Header Auth | sending the approved reply |
+| Pack - Webhook key | Header Auth (`X-Webhook-Key`) | the helpdesk webhook |
 
 The Slack app needs the `chat:write` scope and must be invited to the three channels.
 
@@ -46,7 +51,7 @@ In [`samples/03-support-triage/`](../../samples/03-support-triage/):
 
 ```bash
 curl -X POST http://localhost:5679/webhook/support-ticket \
-  -H "content-type: application/json" -d @samples/03-support-triage/billing-en.json
+  -H "x-webhook-key: demo-webhook-key" -H "content-type: application/json" -d @samples/03-support-triage/billing-en.json
 ```
 
 ## Screenshot

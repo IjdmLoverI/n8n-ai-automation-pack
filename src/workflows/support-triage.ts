@@ -1,5 +1,5 @@
 import { stableUuid, WorkflowBuilder, type N8nWorkflow, type NodeSpec } from '../builder/workflow.ts'
-import { addAiStep, code, http, ifNode, respond, settingsNode, sticky, switchNode, webhook } from '../builder/nodes.ts'
+import { addAiStep, code, http, ifNode, respond, settingsNode, SLACK_NO_PREVIEWS, slackEscape, sticky, switchNode, webhook } from '../builder/nodes.ts'
 import { ERROR_WORKFLOW_ID, WORKFLOW_IDS } from './ids.ts'
 
 const S = (key: string) => `$('Load settings').first().json.settings.${key}`
@@ -26,19 +26,21 @@ if (!ticket.body) errors.push('body is required');
 return [{ json: { valid: errors.length === 0, errors, ticket } }];
 `
 
-const APPROVAL_LINKS = `
-// The Wait node below resumes when one of these links is opened. n8n signs the resume URL,
-// so the links only work for this execution.
-const resume = $execution.resumeUrl;
-const join = resume.includes('?') ? '&' : '?';
+const APPROVE = 'Approve and send'
+
+const APPROVAL_LINK = `
+// The link opens the form of the Wait node below. n8n signs the URL, so it only works for this
+// execution. Opening it (a link scanner does that too) decides nothing; submitting the form does.
+const reviewUrl = $execution.resumeFormUrl;
+const ticket = ${TICKET};
 const draft = ${DRAFT};
 const triage = ${TRIAGE};
+const escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 return [{
   json: {
-    approveUrl: resume + join + 'decision=approve',
-    rejectUrl: resume + join + 'decision=reject',
-    threadText: 'Draft reply (' + triage.language + '), not sent yet:\\n>>> ' + draft.body +
-      '\\n\\nApprove and send: ' + resume + join + 'decision=approve' + '\\nReject: ' + resume + join + 'decision=reject',
+    reviewUrl,
+    formDescription: '<p>To: ' + escapeHtml(ticket.customer_email) + '<br>Subject: ' + escapeHtml(draft.subject) + '</p><p>' + escapeHtml(draft.body).replace(/\\r?\\n/g, '<br>') + '</p>',
+    threadText: 'Draft reply (' + triage.language + '), not sent yet:\\n>>> ' + escapeHtml(draft.body) + '\\n\\nReview, then approve or reject: ' + reviewUrl,
   },
 }];
 `
@@ -67,7 +69,7 @@ function threadNote(name: string, position: [number, number], text: string) {
     method: 'POST',
     url: `={{ ${S('slackApiBaseUrl')} }}/chat.postMessage`,
     credential: 'slackBot',
-    jsonBody: `{ channel: $('Slack: post ticket').first().json.channel, thread_ts: ${PARENT_TS}, text: ${text} }`,
+    jsonBody: `{ channel: $('Slack: post ticket').first().json.channel, thread_ts: ${PARENT_TS}, ${SLACK_NO_PREVIEWS}, text: ${text} }`,
   })
 }
 
@@ -88,14 +90,14 @@ export function supportTriage(): N8nWorkflow {
 1. The helpdesk posts a ticket. Claude classifies category, urgency, sentiment and language.
 2. Claude drafts a reply in the customer's language, following the refund and shipping policy.
 3. A Switch routes it: urgent tickets, billing, everything else, each to its own Slack channel.
-4. The ticket goes to Slack, the draft into its thread with approve and reject links.
+4. The ticket goes to Slack, the draft into its thread with a link to a review form.
 5. Nothing is emailed until a person approves. Rejected or expired drafts are noted in the thread.`,
       { width: 600, height: 300 },
       3,
     ),
   )
 
-  const hook = wf.add(webhook('Helpdesk webhook', [0, 0], { path: 'support-ticket', respond: 'responseNode' }))
+  const hook = wf.add(webhook('Helpdesk webhook', [0, 0], { path: 'support-ticket', respond: 'responseNode', requireKey: true }))
   const validate = wf.add(code('Validate ticket', [1, 0], VALIDATE_TICKET))
   const valid = wf.add(ifNode('Ticket is valid?', [2, 0], [{ left: '={{ $json.valid }}', operator: { type: 'boolean', operation: 'true' } }]))
   const accept = wf.add(
@@ -144,9 +146,10 @@ export function supportTriage(): N8nWorkflow {
       credential: 'slackBot',
       jsonBody: `{
         channel: $json.channel,
-        text: '*' + ${TICKET}.subject + '* (' + ${TICKET}.id + ')\\n' + ${TRIAGE}.summary +
+        ${SLACK_NO_PREVIEWS},
+        text: '*' + ${slackEscape(`${TICKET}.subject`)} + '* (' + ${slackEscape(`${TICKET}.id`)} + ')\\n' + ${slackEscape(`${TRIAGE}.summary`)} +
           '\\nCategory: ' + ${TRIAGE}.category + ' | Urgency: ' + ${TRIAGE}.urgency + ' | Sentiment: ' + ${TRIAGE}.sentiment +
-          ' | Language: ' + ${TRIAGE}.language + '\\nFrom: ' + ${TICKET}.customer_name + ' <' + ${TICKET}.customer_email + '>'
+          ' | Language: ' + ${TRIAGE}.language + '\\nFrom: ' + ${slackEscape(`${TICKET}.customer_name + ' <' + ${TICKET}.customer_email + '>'`)}
       }`,
     }),
   )
@@ -158,7 +161,7 @@ export function supportTriage(): N8nWorkflow {
     typeVersion: 1,
     parameters: { errorMessage: "={{ 'Slack refused the message: ' + ($json.error ?? 'unknown error') }}" },
   })
-  const links = wf.add(code('Build approval links', [1, 3.4], APPROVAL_LINKS))
+  const link = wf.add(code('Build approval link', [1, 3.4], APPROVAL_LINK))
   const thread = wf.add(threadNote('Slack: post draft in thread', [2, 3.4], '$json.threadText'))
   const threadOk = wf.add(ifNode('Thread reply accepted?', [3, 3.4], [{ left: '={{ $json.ok }}', operator: { type: 'boolean', operation: 'true' } }]))
   const wait = wf.add({
@@ -168,18 +171,25 @@ export function supportTriage(): N8nWorkflow {
     typeVersion: 1.1,
     webhookId: '',
     parameters: {
-      resume: 'webhook',
-      httpMethod: 'GET',
-      responseMode: 'responseNode',
+      resume: 'form',
+      formTitle: `={{ 'Reply to ticket ' + ${TICKET}.id }}`,
+      formDescription: "={{ $('Build approval link').first().json.formDescription }}",
+      formFields: {
+        values: [{ fieldLabel: 'Decision', fieldType: 'dropdown', requiredField: true, fieldOptions: { values: [{ option: APPROVE }, { option: 'Reject' }] } }],
+      },
+      responseMode: 'onReceived',
       limitWaitTime: true,
       limitType: 'afterTimeInterval',
       resumeAmount: 48,
       resumeUnit: 'hours',
-      options: {},
+      options: {
+        appendAttribution: false,
+        respondWithOptions: { values: { respondWith: 'text', formSubmittedText: 'Decision recorded. The result is posted in the Slack thread.' } },
+      },
     },
   })
   const approved = wf.add(
-    ifNode('Approved?', [5, 3.4], [{ left: "={{ $json.query?.decision ?? 'expired' }}", operator: { type: 'string', operation: 'equals' }, right: 'approve' }]),
+    ifNode('Approved?', [5, 3.4], [{ left: "={{ $json.Decision ?? 'expired' }}", operator: { type: 'string', operation: 'equals' }, right: APPROVE }]),
   )
   const send = wf.add(
     http('Mail: send approved reply', [6, 2.8], {
@@ -189,27 +199,13 @@ export function supportTriage(): N8nWorkflow {
       jsonBody: `{ from: ${S('mailFrom')}, to: ${TICKET}.customer_email, subject: ${DRAFT}.subject, text: ${DRAFT}.body, inReplyTo: ${TICKET}.id }`,
     }),
   )
-  const noteSent = wf.add(threadNote('Slack: note reply sent', [7, 2.8], "'Approved and sent to ' + " + `${TICKET}.customer_email + '.'`))
-  const pageSent = wf.add(
-    respond('Show sent page', [8, 2.8], {
-      code: 200,
-      html: true,
-      body: `=<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Reply sent</title></head><body style="font-family:system-ui;margin:3rem"><h1>Reply sent</h1><p>The reply to ticket {{ ${TICKET}.id }} was emailed to the customer.</p></body></html>`,
-    }),
-  )
+  const noteSent = wf.add(threadNote('Slack: note reply sent', [7, 2.8], `'Approved and sent to ' + ${slackEscape(`${TICKET}.customer_email`)} + '.'`))
   const noteHeld = wf.add(
     threadNote(
       'Slack: note reply not sent',
       [6, 4.2],
-      "($json.query?.decision === 'reject' ? 'Rejected by the reviewer' : 'No decision within 48 hours') + ': the draft was not sent. Please reply by hand.'",
+      "($json.Decision === 'Reject' ? 'Rejected by the reviewer' : 'No decision within 48 hours') + ': the draft was not sent. Please reply by hand.'",
     ),
-  )
-  const pageHeld = wf.add(
-    respond('Show not sent page', [7, 4.2], {
-      code: 200,
-      html: true,
-      body: `=<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Draft rejected</title></head><body style="font-family:system-ui;margin:3rem"><h1>Draft not sent</h1><p>The draft for ticket {{ ${TICKET}.id }} was rejected and will not be emailed.</p></body></html>`,
-    }),
   )
 
   wf.chain(hook, validate, valid)
@@ -221,16 +217,15 @@ export function supportTriage(): N8nWorkflow {
   wf.connect(route, general, { output: 2 })
   for (const branch of [urgent, billing, general]) wf.connect(branch, post)
   wf.chain(post, posted)
-  wf.connect(posted, links, { output: 0 })
+  wf.connect(posted, link, { output: 0 })
   wf.connect(posted, stop, { output: 1 })
-  wf.chain(links, thread, threadOk)
+  wf.chain(link, thread, threadOk)
   wf.connect(threadOk, wait, { output: 0 })
   wf.connect(threadOk, stop, { output: 1 })
   wf.chain(wait, approved)
   wf.connect(approved, send, { output: 0 })
   wf.connect(approved, noteHeld, { output: 1 })
-  wf.chain(send, noteSent, pageSent)
-  wf.chain(noteHeld, pageHeld)
+  wf.chain(send, noteSent)
 
   return wf.build()
 }

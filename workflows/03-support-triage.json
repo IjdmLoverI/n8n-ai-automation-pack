@@ -12,7 +12,7 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "parameters": {
-        "content": "## Support triage with human approval\n1. The helpdesk posts a ticket. Claude classifies category, urgency, sentiment and language.\n2. Claude drafts a reply in the customer's language, following the refund and shipping policy.\n3. A Switch routes it: urgent tickets, billing, everything else, each to its own Slack channel.\n4. The ticket goes to Slack, the draft into its thread with approve and reject links.\n5. Nothing is emailed until a person approves. Rejected or expired drafts are noted in the thread.",
+        "content": "## Support triage with human approval\n1. The helpdesk posts a ticket. Claude classifies category, urgency, sentiment and language.\n2. Claude drafts a reply in the customer's language, following the refund and shipping policy.\n3. A Switch routes it: urgent tickets, billing, everything else, each to its own Slack channel.\n4. The ticket goes to Slack, the draft into its thread with a link to a review form.\n5. Nothing is emailed until a person approves. Rejected or expired drafts are noted in the thread.",
         "width": 600,
         "height": 300,
         "color": 3
@@ -31,8 +31,15 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "support-ticket",
+        "authentication": "headerAuth",
         "responseMode": "responseNode",
         "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "packCredWebhookK",
+          "name": "Pack - Webhook key"
+        }
       },
       "id": "41d2c0b6-bd50-48cd-abda-7ba44e2cb5bb"
     },
@@ -448,7 +455,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ channel: $json.channel, text: '*' + $('Load settings').first().json.ticket.subject + '* (' + $('Load settings').first().json.ticket.id + ')\\n' + $('AI: triage ticket').first().json.output.summary + '\\nCategory: ' + $('AI: triage ticket').first().json.output.category + ' | Urgency: ' + $('AI: triage ticket').first().json.output.urgency + ' | Sentiment: ' + $('AI: triage ticket').first().json.output.sentiment + ' | Language: ' + $('AI: triage ticket').first().json.output.language + '\\nFrom: ' + $('Load settings').first().json.ticket.customer_name + ' <' + $('Load settings').first().json.ticket.customer_email + '>' }) }}",
+        "jsonBody": "={{ JSON.stringify({ channel: $json.channel, unfurl_links: false, unfurl_media: false, text: '*' + String($('Load settings').first().json.ticket.subject).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '* (' + String($('Load settings').first().json.ticket.id).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + ')\\n' + String($('AI: triage ticket').first().json.output.summary).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '\\nCategory: ' + $('AI: triage ticket').first().json.output.category + ' | Urgency: ' + $('AI: triage ticket').first().json.output.urgency + ' | Sentiment: ' + $('AI: triage ticket').first().json.output.sentiment + ' | Language: ' + $('AI: triage ticket').first().json.output.language + '\\nFrom: ' + String($('Load settings').first().json.ticket.customer_name + ' <' + $('Load settings').first().json.ticket.customer_email + '>').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }) }}",
         "options": {}
       },
       "credentials": {
@@ -508,7 +515,7 @@
       "id": "ab3facfc-8eac-4ba8-ae82-98785ba78302"
     },
     {
-      "name": "Build approval links",
+      "name": "Build approval link",
       "position": [
         240,
         612
@@ -516,9 +523,9 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "// The Wait node below resumes when one of these links is opened. n8n signs the resume URL,\n// so the links only work for this execution.\nconst resume = $execution.resumeUrl;\nconst join = resume.includes('?') ? '&' : '?';\nconst draft = $('AI: draft reply').first().json.output;\nconst triage = $('AI: triage ticket').first().json.output;\nreturn [{\n  json: {\n    approveUrl: resume + join + 'decision=approve',\n    rejectUrl: resume + join + 'decision=reject',\n    threadText: 'Draft reply (' + triage.language + '), not sent yet:\\n>>> ' + draft.body +\n      '\\n\\nApprove and send: ' + resume + join + 'decision=approve' + '\\nReject: ' + resume + join + 'decision=reject',\n  },\n}];"
+        "jsCode": "// The link opens the form of the Wait node below. n8n signs the URL, so it only works for this\n// execution. Opening it (a link scanner does that too) decides nothing; submitting the form does.\nconst reviewUrl = $execution.resumeFormUrl;\nconst ticket = $('Load settings').first().json.ticket;\nconst draft = $('AI: draft reply').first().json.output;\nconst triage = $('AI: triage ticket').first().json.output;\nconst escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn [{\n  json: {\n    reviewUrl,\n    formDescription: '<p>To: ' + escapeHtml(ticket.customer_email) + '<br>Subject: ' + escapeHtml(draft.subject) + '</p><p>' + escapeHtml(draft.body).replace(/\\r?\\n/g, '<br>') + '</p>',\n    threadText: 'Draft reply (' + triage.language + '), not sent yet:\\n>>> ' + escapeHtml(draft.body) + '\\n\\nReview, then approve or reject: ' + reviewUrl,\n  },\n}];"
       },
-      "id": "f0c42fdd-b6dd-448f-a0b1-4166372b730a"
+      "id": "d749a9c3-4b7e-4e2c-a7d2-c11976c21045"
     },
     {
       "name": "Slack: post draft in thread",
@@ -535,7 +542,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ channel: $('Slack: post ticket').first().json.channel, thread_ts: $('Slack: post ticket').first().json.ts, text: $json.threadText }) }}",
+        "jsonBody": "={{ JSON.stringify({ channel: $('Slack: post ticket').first().json.channel, thread_ts: $('Slack: post ticket').first().json.ts, unfurl_links: false, unfurl_media: false, text: $json.threadText }) }}",
         "options": {}
       },
       "credentials": {
@@ -591,14 +598,42 @@
       "typeVersion": 1.1,
       "webhookId": "b37a6da5-6e17-4f4c-a756-7d82d1d925d5",
       "parameters": {
-        "resume": "webhook",
-        "httpMethod": "GET",
-        "responseMode": "responseNode",
+        "resume": "form",
+        "formTitle": "={{ 'Reply to ticket ' + $('Load settings').first().json.ticket.id }}",
+        "formDescription": "={{ $('Build approval link').first().json.formDescription }}",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Decision",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Approve and send"
+                  },
+                  {
+                    "option": "Reject"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "responseMode": "onReceived",
         "limitWaitTime": true,
         "limitType": "afterTimeInterval",
         "resumeAmount": 48,
         "resumeUnit": "hours",
-        "options": {}
+        "options": {
+          "appendAttribution": false,
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "Decision recorded. The result is posted in the Slack thread."
+            }
+          }
+        }
       },
       "id": "9832771a-4e0e-48de-a67d-9ad319f8c367"
     },
@@ -621,8 +656,8 @@
           "conditions": [
             {
               "id": "2417c3ab-c759-4e79-a3ee-dd14ff0ca9bd",
-              "leftValue": "={{ $json.query?.decision ?? 'expired' }}",
-              "rightValue": "approve",
+              "leftValue": "={{ $json.Decision ?? 'expired' }}",
+              "rightValue": "Approve and send",
               "operator": {
                 "type": "string",
                 "operation": "equals"
@@ -677,7 +712,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ channel: $('Slack: post ticket').first().json.channel, thread_ts: $('Slack: post ticket').first().json.ts, text: 'Approved and sent to ' + $('Load settings').first().json.ticket.customer_email + '.' }) }}",
+        "jsonBody": "={{ JSON.stringify({ channel: $('Slack: post ticket').first().json.channel, thread_ts: $('Slack: post ticket').first().json.ts, unfurl_links: false, unfurl_media: false, text: 'Approved and sent to ' + String($('Load settings').first().json.ticket.customer_email).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '.' }) }}",
         "options": {}
       },
       "credentials": {
@@ -687,31 +722,6 @@
         }
       },
       "id": "f6c3c255-768e-487b-afbe-96273f7feba3"
-    },
-    {
-      "name": "Show sent page",
-      "position": [
-        1920,
-        504
-      ],
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.5,
-      "parameters": {
-        "respondWith": "text",
-        "responseBody": "=<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Reply sent</title></head><body style=\"font-family:system-ui;margin:3rem\"><h1>Reply sent</h1><p>The reply to ticket {{ $('Load settings').first().json.ticket.id }} was emailed to the customer.</p></body></html>",
-        "options": {
-          "responseCode": 200,
-          "responseHeaders": {
-            "entries": [
-              {
-                "name": "content-type",
-                "value": "text/html; charset=utf-8"
-              }
-            ]
-          }
-        }
-      },
-      "id": "2785ed90-151e-4286-aeee-effb7bce6897"
     },
     {
       "name": "Slack: note reply not sent",
@@ -728,7 +738,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ channel: $('Slack: post ticket').first().json.channel, thread_ts: $('Slack: post ticket').first().json.ts, text: ($json.query?.decision === 'reject' ? 'Rejected by the reviewer' : 'No decision within 48 hours') + ': the draft was not sent. Please reply by hand.' }) }}",
+        "jsonBody": "={{ JSON.stringify({ channel: $('Slack: post ticket').first().json.channel, thread_ts: $('Slack: post ticket').first().json.ts, unfurl_links: false, unfurl_media: false, text: ($json.Decision === 'Reject' ? 'Rejected by the reviewer' : 'No decision within 48 hours') + ': the draft was not sent. Please reply by hand.' }) }}",
         "options": {}
       },
       "credentials": {
@@ -738,31 +748,6 @@
         }
       },
       "id": "cdef545e-7aa7-4ef7-ab28-4d857a06891b"
-    },
-    {
-      "name": "Show not sent page",
-      "position": [
-        1680,
-        756
-      ],
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.5,
-      "parameters": {
-        "respondWith": "text",
-        "responseBody": "=<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Draft rejected</title></head><body style=\"font-family:system-ui;margin:3rem\"><h1>Draft not sent</h1><p>The draft for ticket {{ $('Load settings').first().json.ticket.id }} was rejected and will not be emailed.</p></body></html>",
-        "options": {
-          "responseCode": 200,
-          "responseHeaders": {
-            "entries": [
-              {
-                "name": "content-type",
-                "value": "text/html; charset=utf-8"
-              }
-            ]
-          }
-        }
-      },
-      "id": "c541ca19-8608-43cd-a6bc-c22406f495df"
     }
   ],
   "connections": {
@@ -967,7 +952,7 @@
       "main": [
         [
           {
-            "node": "Build approval links",
+            "node": "Build approval link",
             "type": "main",
             "index": 0
           }
@@ -981,7 +966,7 @@
         ]
       ]
     },
-    "Build approval links": {
+    "Build approval link": {
       "main": [
         [
           {
@@ -1055,28 +1040,6 @@
         [
           {
             "node": "Slack: note reply sent",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Slack: note reply sent": {
-      "main": [
-        [
-          {
-            "node": "Show sent page",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Slack: note reply not sent": {
-      "main": [
-        [
-          {
-            "node": "Show not sent page",
             "type": "main",
             "index": 0
           }

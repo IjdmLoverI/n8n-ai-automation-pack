@@ -24,10 +24,10 @@ export async function request<T = unknown>(url: string, init: RequestInit = {}):
   return { status: res.status, body: body as T, text }
 }
 
-export function postWebhook<T = unknown>(path: string, payload: unknown = {}): Promise<HttpResult<T>> {
+export function postWebhook<T = unknown>(path: string, payload: unknown = {}, key = 'demo-webhook-key'): Promise<HttpResult<T>> {
   return request<T>(`${n8nUrl}/webhook/${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'x-webhook-key': key },
     body: JSON.stringify(payload),
   })
 }

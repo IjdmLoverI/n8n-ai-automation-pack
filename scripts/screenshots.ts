@@ -16,7 +16,7 @@ const n8n = stack.settings.n8nUrl
 const mockUrl = stack.mocks.url
 
 async function post(path: string, body: unknown = {}) {
-  const res = await fetch(`${n8n}/webhook/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const res = await fetch(`${n8n}/webhook/${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-webhook-key': stack.settings.demo.tokens.webhook }, body: JSON.stringify(body) })
   return { status: res.status, text: await res.text() }
 }
 
@@ -47,9 +47,14 @@ try {
   await post('support-ticket', SAMPLE_PAYLOADS.ticketShippingEs)
   await post('ads-report/run', { date: '2026-11-05' })
   await until('support drafts in Slack', () => slack.messages.filter((m) => m.thread_ts).length >= 2)
-  const approve = slack.messages.find((m) => m.thread_ts && m.text.includes('decision=approve'))?.text.match(/https?:\/\/\S+decision=approve/)?.[0]
-  // The link works once the run reaches its Wait node; before that n8n answers 409.
-  if (approve) await until('support approval accepted', async () => (await fetch(approve)).status !== 409)
+  const review = slack.messages.find((m) => m.thread_ts)?.text.match(/https?:\/\/\S+$/)?.[0]
+  if (review) {
+    // The form is there once the run reaches its Wait node.
+    await until('support review form', async () => (await (await fetch(review)).text()).includes('Reply to ticket'))
+    const decision = new FormData()
+    decision.append('field-0', 'Approve and send')
+    await fetch(review, { method: 'POST', body: decision })
+  }
   await until('invoice approval mail', () => mail.outbox.some((m) => m.subject.startsWith('Approve invoice')))
   // One permanent failure for the error workflow.
   stack.mocks.recorder.addFault({ service: 'meta', status: 400, times: 6, body: { error: { message: 'Invalid OAuth access token', type: 'OAuthException', code: 190 } } })

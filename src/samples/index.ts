@@ -38,7 +38,7 @@ export const SAMPLES_BY_WORKFLOW: Record<string, Record<string, unknown>> = {
   },
   '05-error-handler': {
     'fault-crm-503-once': { service: 'crm', status: 503, times: 1 },
-    'fault-sheets-reset-twice': { service: 'sheets', status: 'reset', times: 2, pathIncludes: 'Leads' },
+    'fault-sheets-503-twice': { service: 'sheets', status: 503, times: 2, pathIncludes: 'Leads' },
     'fault-meta-400-permanent': {
       service: 'meta',
       status: 400,

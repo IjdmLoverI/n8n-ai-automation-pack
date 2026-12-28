@@ -37,10 +37,24 @@ const ai = $json.output;
 const [firstname, ...rest] = lead.name.split(/\\s+/);
 const isSpam = ai.intent === 'spam' || lead.honeypot === true;
 const isHot = !isSpam && ai.score >= settings.hotLeadScore;
-const budget = Number(String(lead.budget).replace(/[^0-9.]/g, '')) * (/k\\b/i.test(lead.budget) ? 1000 : 1);
+
+// "$25,000", "25 000", "12k" and "1.5 million" name one amount. A range ("5,000-10,000"), several
+// numbers or an unknown unit ("10kUSD") do not, so the deal gets no amount.
+const parseBudget = (text) => {
+  const found = [...text.matchAll(/(?:\\d{1,3}([., '])\\d{3}(?:\\1\\d{3})*|\\d+)(?:[.,]\\d{1,2})?(?!\\d)/g)];
+  if (found.length !== 1) return undefined;
+  const [number] = found[0];
+  const [, attached, separate] = /^(?:([a-z]+)|\\s+(k|m|thousand|million)\\b)?/i.exec(text.slice(found[0].index + number.length));
+  const factor = { '': 1, k: 1e3, thousand: 1e3, m: 1e6, million: 1e6 }[(attached ?? separate ?? '').toLowerCase()];
+  const decimals = /[.,](\\d{1,2})$/.exec(number)?.[1] ?? '';
+  const whole = number.slice(0, decimals ? -decimals.length - 1 : undefined).replace(/\\D/g, '');
+  const amount = Math.round(Number(whole + '.' + (decimals || '0')) * (factor ?? 0) * 100) / 100;
+  return amount > 0 ? amount : undefined;
+};
 
 const escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const who = lead.company ? lead.name + ' (' + lead.company + ')' : lead.name;
+const who = escapeHtml(lead.company ? lead.name + ' (' + lead.company + ')' : lead.name);
+const summary = escapeHtml(ai.summary);
 
 return [{
   json: {
@@ -63,19 +77,21 @@ return [{
     },
     deal: {
       dealname: (lead.company || lead.name) + ' - inbound enquiry',
-      amount: Number.isFinite(budget) && budget > 0 ? budget : undefined,
+      amount: parseBudget(lead.budget),
       pipeline: 'default',
       dealstage: 'appointmentscheduled',
     },
     alerts: {
       slack: {
+        unfurl_links: false,
+        unfurl_media: false,
         text: 'Hot lead (' + ai.score + '/100): ' + who,
         blocks: [
-          { type: 'section', text: { type: 'mrkdwn', text: '*Hot lead* - score *' + ai.score + '/100*, intent _' + ai.intent + '_\\n*' + who + '*\\n' + ai.summary } },
-          { type: 'context', elements: [{ type: 'mrkdwn', text: lead.email + ' - source: ' + lead.source }] },
+          { type: 'section', text: { type: 'mrkdwn', text: '*Hot lead* - score *' + ai.score + '/100*, intent _' + ai.intent + '_\\n*' + who + '*\\n' + summary } },
+          { type: 'context', elements: [{ type: 'mrkdwn', text: escapeHtml(lead.email + ' - source: ' + lead.source) }] },
         ],
       },
-      telegram: '<b>Hot lead</b> - score ' + ai.score + '/100\\n<b>' + escapeHtml(who) + '</b>\\n' + escapeHtml(ai.summary) + '\\n' + escapeHtml(lead.email),
+      telegram: '<b>Hot lead</b> - score ' + ai.score + '/100\\n<b>' + who + '</b>\\n' + summary + '\\n' + escapeHtml(lead.email),
     },
   },
 }];
@@ -217,7 +233,7 @@ Endpoints and tokens live in **Load settings** and the *Pack -* credentials.`,
       method: 'POST',
       url: SHEETS_APPEND_URL,
       credential: 'sheets',
-      query: { valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS' },
+      query: { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' },
       jsonBody: sheetsRow('spam'),
     }),
   )
@@ -294,7 +310,7 @@ Endpoints and tokens live in **Load settings** and the *Pack -* credentials.`,
       method: 'POST',
       url: SHEETS_APPEND_URL,
       credential: 'sheets',
-      query: { valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS' },
+      query: { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' },
       jsonBody: sheetsRow('lead'),
     }),
   )
