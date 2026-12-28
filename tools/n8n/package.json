@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pinned n8n runtime for the local harness. Installed by `npm run setup:n8n`; node_modules is gitignored.",
   "dependencies": {
-    "n8n": "2.45.3"
+    "n8n": "2.50.20"
   }
 }

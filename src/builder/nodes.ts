@@ -2,7 +2,7 @@ import { jsonSchemaFor, PROMPTS, type PromptName } from '../prompts/index.ts'
 import { CREDENTIALS, type CredentialKey } from './credentials.ts'
 import { credential, stableUuid, type NodeSpec, type WorkflowBuilder } from './workflow.ts'
 
-/** Node factories for the handful of n8n node types the pack uses. Versions match n8n 2.45. */
+/** Node factories for the handful of n8n node types the pack uses. Versions match n8n 2.50. */
 
 type Position = [number, number]
 

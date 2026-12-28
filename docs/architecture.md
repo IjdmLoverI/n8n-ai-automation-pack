@@ -7,7 +7,7 @@ flowchart LR
     web[Website form / helpdesk]
     approver[Approver clicks a link]
   end
-  subgraph n8n["n8n 2.45 (local, SQLite)"]
+  subgraph n8n["n8n 2.50 (local, SQLite)"]
     lead[01 Lead capture]
     inv[02 Invoice inbox]
     sup[03 Support triage]
@@ -37,7 +37,7 @@ flowchart LR
   Mocks --- insp
 ```
 
-- **AI nodes, not raw HTTP.** The n8n 2.45 *Anthropic* credential has a *Base URL* field, so the standard
+- **AI nodes, not raw HTTP.** The n8n 2.50 *Anthropic* credential has a *Base URL* field, so the standard
   Basic LLM Chain + Anthropic Chat Model + Structured Output Parser nodes talk to the mock LLM in demo mode
   and to `api.anthropic.com` in production. No HTTP-node workaround was needed. The OpenAI credential has the
   same *Base URL* field, and the mock also speaks the OpenAI Chat Completions format, for clients who prefer it.

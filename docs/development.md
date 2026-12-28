@@ -1,11 +1,11 @@
 # Development without Docker
 
-Everything runs in Docker with `docker compose up` (see the README). To work on the code on your own machine you need Node 24 (n8n 2.45 needs `>=24`) and Chrome for the UI tests.
+Everything runs in Docker with `docker compose up` (see the README). To work on the code on your own machine you need Node 24 (n8n 2.50 needs `>=24`) and Chrome for the UI tests.
 
 
 ```bash
 npm ci                 # project tooling
-npm run setup:n8n      # n8n 2.45.3 into tools/n8n (large; node_modules is gitignored)
+npm run setup:n8n      # n8n 2.50.20 into tools/n8n (large; node_modules is gitignored)
 npm run build:workflows
 npm run demo           # mocks on :3202, n8n on :5679, workflows imported and active
 ```
