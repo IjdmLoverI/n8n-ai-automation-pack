@@ -116,6 +116,9 @@ function renderSheets(sheets) {
   )
 }
 
+/** Slack shows these three entities as characters, so the inspector does too. The value goes into textContent. */
+const slackText = (text) => text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+
 function renderMessages(slack, telegram) {
   const channelNames = Object.fromEntries(Object.entries(slack.channels).map(([name, id]) => [id, name]))
   const slackCards = slack.messages.map((m) =>
@@ -123,7 +126,7 @@ function renderMessages(slack, telegram) {
       'article',
       { class: `message-card${m.thread_ts ? ' thread' : ''}` },
       el('p', { class: 'message-meta' }, `${channelNames[m.channel] ?? m.channel} · ${m.via}${m.thread_ts ? ` · reply in thread ${m.thread_ts}` : ''} · ts ${m.ts}`),
-      el('p', { class: 'message-text' }, m.text),
+      el('p', { class: 'message-text' }, slackText(m.text)),
     ),
   )
   const telegramCards = telegram.messages.map((m) =>

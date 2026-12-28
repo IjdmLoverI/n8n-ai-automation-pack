@@ -78,6 +78,13 @@ try {
     await hideToasts(page)
     await page.keyboard.press('1')
     await page.waitForTimeout(800)
+    // n8n opens its checklist over the canvas some time after the page has loaded.
+    const checklist = page.getByText('Ignore for all workflows')
+    if (await checklist.isVisible()) {
+      await checklist.click()
+      await page.waitForTimeout(500)
+      await hideToasts(page)
+    }
     await page.screenshot({ path: join(OUT, `${entry.slug}-canvas.png`) })
     console.log(`[shots] ${entry.slug}-canvas.png`)
   }
