@@ -94,8 +94,8 @@ CI runs the same checks on every push. Commands and details: [Development](docs/
 
 - The AI answers in demo mode come from rules, not from a model. Run `npm run prompt-check` with a real key to
   check the prompts against Claude or OpenAI ([how](docs/architecture.md)).
-- If the last retry of an invoice fails, the other invoices of that run wait until someone retries it from the
-  dead-letter link.
+- When an invoice ends up in the dead-letter sheet, the invoices after it in the same run wait until someone
+  retries that execution.
 - The image is large (about 4 GB) because it contains n8n. It needs about 1 GB of memory.
 - Hosting it for visitors: [docs/demo-hosting.md](docs/demo-hosting.md).
 

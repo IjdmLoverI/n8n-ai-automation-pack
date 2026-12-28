@@ -24,7 +24,7 @@ File: [`workflows/02-invoice-inbox.json`](../../workflows/02-invoice-inbox.json)
    clears the token so the link cannot be reused, confirms in Slack and shows the result. Invalid or used links
    get `410`.
 
-If an invoice still fails after the last retry, the invoices after it in the same run wait. Fix the cause and
+When an invoice ends up in the dead-letter sheet, the invoices after it in the same run wait. Fix the cause and
 retry the execution from the dead-letter link; it continues with that invoice.
 
 ## Trigger
