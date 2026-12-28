@@ -12,6 +12,10 @@ describe('invoice inbox', () => {
     expect(res.status).toBe(202)
   })
 
+  it('refuses an inbox check without the webhook key', async () => {
+    expect((await postWebhook('invoice-inbox/check', {}, 'wrong')).status).toBe(403)
+  })
+
   it('extracts both PDFs into accounting rows and flags the one whose totals do not add up', async () => {
     const rows = await waitFor('two invoice rows', async () => {
       const r = rowsOf((await mock.state()).sheets.Invoices)
@@ -34,6 +38,7 @@ describe('invoice inbox', () => {
     expect(JSON.parse(good?.line_items ?? '[]')).toHaveLength(3)
     expect(bad).toMatchObject({ status: 'needs_review', currency: 'EUR', approval_token: '' })
     expect(bad?.issues).toContain('total says 172.00')
+    expect(bad?.message_id).not.toBe(good?.message_id)
 
     const state = await mock.state()
     expect(state.mail.inbox.every((m) => m.seen)).toBe(true)
@@ -59,8 +64,21 @@ describe('invoice inbox', () => {
     expect(flag?.text).toContain('needs review')
   })
 
-  it('records the decision when the approve link is opened, once', async () => {
+  it('decides nothing when the link is only opened, as a mail scanner does', async () => {
     const page = await request(approveUrl)
+    expect(page.status).toBe(200)
+    expect(page.text).toContain('Approve invoice INV-2026-0412?')
+    expect(page.text).toContain('<form method="post">')
+
+    const state = await mock.state()
+    const row = rowsOf(state.sheets.Invoices).find((r) => r.invoice_number === 'INV-2026-0412')
+    expect(row?.status).toBe('pending_approval')
+    expect(row?.approval_token).not.toBe('')
+    expect(state.slack.messages.some((m) => m.text.includes('via the approval link'))).toBe(false)
+  })
+
+  it('records the decision when the button is pressed, once', async () => {
+    const page = await request(approveUrl, { method: 'POST' })
     expect(page.status).toBe(200)
     expect(page.text).toContain('Invoice INV-2026-0412 approved')
 
@@ -71,13 +89,16 @@ describe('invoice inbox', () => {
     const confirm = (await mock.state()).slack.messages.at(-1)
     expect(confirm?.text).toContain('was approved via the approval link')
 
-    const reused = await request(approveUrl)
-    expect(reused.status).toBe(410)
-    expect(reused.text).toContain('no longer valid')
+    for (const method of ['GET', 'POST']) {
+      const reused = await request(approveUrl, { method })
+      expect(reused.status).toBe(410)
+      expect(reused.text).toContain('no longer valid')
+    }
   })
 
   it('rejects a forged token', async () => {
     const forged = approveUrl.replace(/token=[0-9a-f]+/, 'token=deadbeef')
     expect((await request(forged)).status).toBe(410)
+    expect((await request(forged, { method: 'POST' })).status).toBe(410)
   })
 })

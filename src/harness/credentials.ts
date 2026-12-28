@@ -18,6 +18,7 @@ export function demoCredentials(settings: HarnessSettings, n8nApiKey: string) {
     meta: header(`Bearer ${tokens.meta}`),
     mail: header(`Bearer ${tokens.mail}`),
     n8nApi: header(n8nApiKey, 'X-N8N-API-KEY'),
+    webhook: header(tokens.webhook, 'X-Webhook-Key'),
   }
   return Object.entries(CREDENTIALS).map(([key, ref]) => ({
     id: ref.id,

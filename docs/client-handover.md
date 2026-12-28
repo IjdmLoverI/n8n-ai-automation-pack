@@ -47,6 +47,8 @@ One Google Sheet with these tabs. Row 1 is the header row exactly as written:
 | DeadLetter | logged_at, workflow_id, workflow, execution_id, execution_url, node, error, reason, attempts |
 
 Keep the *Invoices* sheet private: it holds the one-time approval tokens until they are used.
+Rows are written as plain text (`valueInputOption=RAW`), so a form field that starts with `=` never becomes a
+formula. Dates arrive as ISO text.
 
 ## 4. Credentials
 
@@ -64,6 +66,7 @@ after a Cloud import, pick them once in each node that shows a warning).
 | Pack - Meta Marketing API token | Header Auth | System user token with `ads_read` from Meta Business settings. Header `Authorization`, value `Bearer EAA…`. |
 | Pack - Mail API token | Header Auth | Only if the client uses an HTTP mail API; with IMAP/SMTP see [Mail](#mail). |
 | Pack - n8n API key | Header Auth | n8n: Settings > n8n API > Create API key (scopes `execution:list`, `execution:read`, `execution:retry`). Header `X-N8N-API-KEY`. |
+| Pack - Webhook key | Header Auth | A long random value you make up. Header `X-Webhook-Key`. The helpdesk and anyone who starts the invoice check or the ads report by hand must send it. |
 
 The Slack incoming webhook URL (lead and failure alerts) is not a credential: put it in the
 `SLACK_WEBHOOK_URL` setting. Treat it as a secret.
@@ -111,7 +114,11 @@ each **Load settings** node instead.
    model and the answers are checked against the workflow schemas. It costs a few cents.
 2. Run each workflow once from the editor with a sample payload from `samples/`.
 3. Force one failure (for example a wrong Meta token) and check that the dead-letter row and the alerts arrive.
-4. Turn on the schedules last.
+4. Check who can call the webhooks. *Helpdesk webhook*, *Check inbox now* and *Run report now* answer `403` without
+   the **Pack - Webhook key** header; set your own value and give it to the helpdesk. *Website form webhook* and the
+   hosted form stay open because the public uses them: add a rate limit in the reverse proxy.
+5. Open one approval link and check that nothing happens until the button is pressed.
+6. Turn on the schedules last.
 
 ## 7. Running costs (estimates)
 

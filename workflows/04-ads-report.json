@@ -51,8 +51,23 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "ads-report/run",
-        "responseMode": "lastNode",
-        "options": {}
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {
+          "responseCode": {
+            "values": {
+              "responseCode": "customCode",
+              "customCode": 202
+            }
+          },
+          "responseData": "{\"status\":\"accepted\"}"
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "packCredWebhookK",
+          "name": "Pack - Webhook key"
+        }
       },
       "id": "e1367b82-fad3-4845-a10c-b0d5609be7b6"
     },
@@ -334,7 +349,7 @@
           "parameters": [
             {
               "name": "valueInputOption",
-              "value": "USER_ENTERED"
+              "value": "RAW"
             },
             {
               "name": "insertDataOption",
@@ -354,19 +369,6 @@
         }
       },
       "id": "d3efc63d-4594-465a-a0b5-d273175088be"
-    },
-    {
-      "name": "Report result",
-      "position": [
-        2760,
-        90
-      ],
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "parameters": {
-        "jsCode": "const k = $('Compute KPIs').first().json;\nreturn [{ json: { date: k.date, headline: $('AI: write summary').first().json.output.headline, totals: k.totals } }];"
-      },
-      "id": "c6c65cfd-2295-484c-aa13-20dec11a77cc"
     }
   ],
   "connections": {
@@ -507,17 +509,6 @@
         [
           {
             "node": "Sheets: log daily KPIs",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Sheets: log daily KPIs": {
-      "main": [
-        [
-          {
-            "node": "Report result",
             "type": "main",
             "index": 0
           }

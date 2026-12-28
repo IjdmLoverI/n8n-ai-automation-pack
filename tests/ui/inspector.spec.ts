@@ -7,7 +7,7 @@ async function seed(request: APIRequestContext) {
     headers: { authorization: 'Bearer demo-crm-token' },
     data: { properties: { email: 'avery.quinn@northgate-labs.test', firstname: 'Avery', ai_lead_score: 88, ai_intent: 'purchase' } },
   })
-  await request.post('/slack/services/T0DEMO/B0DEMO/demo-webhook-secret', { data: { text: 'Hot lead (88/100): Avery Quinn' } })
+  await request.post('/slack/services/T0DEMO/B0DEMO/demo-webhook-secret', { data: { text: 'Hot lead (88/100): Avery Quinn &lt;b&gt;R&amp;D&lt;/b&gt;' } })
   await request.post('/telegram/bot100200300:demo-telegram-token/sendMessage', {
     data: { chat_id: '-1001234567890', text: '<b>Hot lead</b> - score 88/100', parse_mode: 'HTML' },
   })
@@ -41,7 +41,7 @@ test('switches views with the keyboard and shows service state', async ({ page }
 
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('ArrowRight')
-  await expect(page.getByRole('tabpanel', { name: 'Slack & Telegram' })).toContainText('Hot lead (88/100)')
+  await expect(page.getByRole('tabpanel', { name: 'Slack & Telegram' })).toContainText('Hot lead (88/100): Avery Quinn <b>R&D</b>')
 
   await page.keyboard.press('ArrowRight')
   await expect(page.getByRole('table', { name: 'Inbox' })).toContainText('INV-2026-0412.pdf')

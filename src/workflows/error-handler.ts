@@ -7,10 +7,11 @@ const F = "$('Classify failure').first().json"
 
 const CLASSIFY = `
 // Retry only when it is safe:
-// - the request certainly did not take effect: the connection was refused or dropped before a reply,
+// - the request did not take effect: the connection was refused, the host name was not resolved,
 //   or the service answered 429 (too many requests) or 503 (unavailable);
 // - or the failed request was a read (GET), which can be repeated whatever happened.
-// A 5xx or a timeout after a write may have gone through already, so that goes to the dead-letter log.
+// After a dropped connection, a timeout or another 5xx a write may have gone through already, so that
+// goes to the dead-letter log.
 const { execution = {}, workflow = {} } = $('On workflow error').first().json;
 const error = execution.error ?? {};
 // n8n puts the HTTP status or the network error code (ECONNRESET, ...) into httpCode.
@@ -18,10 +19,14 @@ const code = String(error.httpCode ?? '');
 const method = String(error.context?.request?.method ?? '').toUpperCase();
 const text = [error.message, error.description].filter(Boolean).join(' ');
 
-const notProcessed =
-  ['ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN', 'EPIPE', '429', '503'].includes(code) ||
-  /refused the connection|closed unexpectedly|socket hang up|too many requests|service unavailable/i.test(text);
-const ambiguous = ['500', '502', '504', 'ETIMEDOUT', 'ECONNABORTED', 'ESOCKETTIMEDOUT'].includes(code) || /timed out|timeout/i.test(text);
+// The text decides only when there is no code.
+const notProcessed = code
+  ? ['ECONNREFUSED', 'EAI_AGAIN', '429', '503'].includes(code)
+  : /refused the connection|too many requests|service unavailable/i.test(text);
+const ambiguous =
+  !notProcessed &&
+  (['500', '502', '504', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ECONNABORTED', 'ESOCKETTIMEDOUT'].includes(code) ||
+    /closed unexpectedly|socket hang up|timed out|timeout/i.test(text));
 const safeRead = ambiguous && ['GET', 'HEAD'].includes(method);
 const retryable = (notProcessed || safeRead) && execution.mode !== 'manual';
 
@@ -30,8 +35,6 @@ return [{
     workflowId: workflow.id ?? '',
     workflowName: workflow.name ?? 'unknown workflow',
     executionId: String(execution.id ?? ''),
-    // Retries of a retry always restart from the original failed run.
-    rootExecutionId: String(execution.retryOf ?? execution.id ?? ''),
     executionUrl: execution.url ?? '',
     node: execution.lastNodeExecuted ?? error.node?.name ?? 'unknown node',
     message: String(error.message ?? 'Unknown error').slice(0, 500),
@@ -42,23 +45,34 @@ return [{
 `
 
 const DECIDE = `
-// Attempts are counted from n8n itself (failed runs whose retryOf is the original run), so the
-// retry loop keeps working even when the service that failed is the spreadsheet.
+// A retry points (retryOf) at the failed run it continues, so the steps back to the first run are the
+// attempts so far. They are counted from n8n itself, so the retry loop keeps working even when the
+// service that failed is the spreadsheet.
 const f = ${F};
 const maxAttempts = ${S('retryMaxAttempts')};
 const baseSeconds = ${S('retryBaseSeconds')};
-const execution = $('On workflow error').first().json.execution ?? {};
-const retries = new Set(($json.data ?? []).filter((run) => String(run.retryOf ?? '') === f.rootExecutionId).map((run) => String(run.id)));
-if (execution.retryOf) retries.add(String(execution.id));
-const attempts = retries.size;
-const retry = f.retryable && attempts < maxAttempts;
+const failedRuns = new Map(($json.data ?? []).map((run) => [String(run.id), run]));
+let rootExecutionId = f.executionId;
+let attempts = 0;
+let counted = true;
+let previous = $('On workflow error').first().json.execution?.retryOf;
+while (previous && attempts < maxAttempts) {
+  attempts += 1;
+  rootExecutionId = String(previous);
+  // Without the previous run the count is unknown, and retrying on a wrong count could go on forever.
+  counted = failedRuns.has(rootExecutionId);
+  previous = failedRuns.get(rootExecutionId)?.retryOf;
+}
+const retry = f.retryable && counted && attempts < maxAttempts;
+const stopped = counted || attempts >= maxAttempts ? 'gave up after ' + attempts + ' retries' : 'could not count the earlier retries';
 return [{
   json: {
     ...f,
+    rootExecutionId,
     attempts,
     retry,
     delaySeconds: baseSeconds * 2 ** attempts,
-    reason: f.retryable && !retry ? 'gave up after ' + attempts + ' retries' : f.reason,
+    reason: f.retryable && !retry ? stopped : f.reason,
   },
 }];
 `
@@ -70,9 +84,11 @@ return [{
   json: {
     ...f,
     slack: {
-      text: 'Workflow failed: ' + f.workflowName,
+      unfurl_links: false,
+      unfurl_media: false,
+      text: 'Workflow failed: ' + esc(f.workflowName),
       blocks: [
-        { type: 'section', text: { type: 'mrkdwn', text: '*Workflow failed:* ' + f.workflowName + '\\n*Node:* ' + f.node + '\\n*Error:* ' + f.message + '\\n*Why not retried:* ' + f.reason } },
+        { type: 'section', text: { type: 'mrkdwn', text: '*Workflow failed:* ' + esc(f.workflowName) + '\\n*Node:* ' + esc(f.node) + '\\n*Error:* ' + esc(f.message) + '\\n*Why not retried:* ' + esc(f.reason) } },
         { type: 'section', text: { type: 'mrkdwn', text: '<' + f.executionUrl + '|Open execution ' + f.executionId + '>' } },
       ],
     },
@@ -95,7 +111,7 @@ export function errorHandler(): N8nWorkflow {
       `
 ## Global error handler
 Set as the error workflow of every workflow in the pack.
-- **Transient failures** (connection refused or reset, 429, 503): waits with exponential backoff and retries the failed execution from the failed node through the n8n API, up to the configured number of attempts.
+- **Transient failures** (connection refused, DNS failure, 429, 503, or any failed read): waits with exponential backoff and retries the latest failed run from the failed node through the n8n API, up to the configured number of attempts.
 - **Everything else**, or when retries run out: adds a row to the *DeadLetter* sheet and alerts Slack and Telegram with a link to the execution.`,
       { width: 620, height: 240 },
       2,
@@ -122,7 +138,7 @@ Set as the error workflow of every workflow in the pack.
       method: 'GET',
       url: `={{ ${S('n8nApiBaseUrl')} }}/executions`,
       credential: 'n8nApi',
-      query: { workflowId: '={{ $json.workflowId }}', status: 'error', limit: '100' },
+      query: { workflowId: '={{ $json.workflowId }}', status: 'error', limit: '250' },
       retry: true,
     }),
   )
@@ -150,10 +166,10 @@ Set as the error workflow of every workflow in the pack.
   const rerun = wf.add(
     http('n8n API: retry execution', [8, -0.6], {
       method: 'POST',
-      url: `={{ ${S('n8nApiBaseUrl')} }}/executions/{{ $('Count attempts').first().json.rootExecutionId }}/retry`,
+      url: `={{ ${S('n8nApiBaseUrl')} }}/executions/{{ $('Count attempts').first().json.executionId }}/retry`,
       credential: 'n8nApi',
-      // Same key for the same attempt: if this request is repeated, n8n starts the retry only once.
-      headers: { 'Idempotency-Key': "={{ 'retry-' + $('Count attempts').first().json.rootExecutionId + '-' + ($('Count attempts').first().json.attempts + 1) }}" },
+      // Each failed run is retried once: if this request is repeated, n8n starts the retry only once.
+      headers: { 'Idempotency-Key': "={{ 'retry-' + $('Count attempts').first().json.executionId }}" },
       jsonBody: '{ loadWorkflow: true }',
     }),
   )

@@ -12,7 +12,7 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "parameters": {
-        "content": "## Global error handler\nSet as the error workflow of every workflow in the pack.\n- **Transient failures** (connection refused or reset, 429, 503): waits with exponential backoff and retries the failed execution from the failed node through the n8n API, up to the configured number of attempts.\n- **Everything else**, or when retries run out: adds a row to the *DeadLetter* sheet and alerts Slack and Telegram with a link to the execution.",
+        "content": "## Global error handler\nSet as the error workflow of every workflow in the pack.\n- **Transient failures** (connection refused, DNS failure, 429, 503, or any failed read): waits with exponential backoff and retries the latest failed run from the failed node through the n8n API, up to the configured number of attempts.\n- **Everything else**, or when retries run out: adds a row to the *DeadLetter* sheet and alerts Slack and Telegram with a link to the execution.",
         "width": 620,
         "height": 240,
         "color": 2
@@ -52,7 +52,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "// Retry only when it is safe:\n// - the request certainly did not take effect: the connection was refused or dropped before a reply,\n//   or the service answered 429 (too many requests) or 503 (unavailable);\n// - or the failed request was a read (GET), which can be repeated whatever happened.\n// A 5xx or a timeout after a write may have gone through already, so that goes to the dead-letter log.\nconst { execution = {}, workflow = {} } = $('On workflow error').first().json;\nconst error = execution.error ?? {};\n// n8n puts the HTTP status or the network error code (ECONNRESET, ...) into httpCode.\nconst code = String(error.httpCode ?? '');\nconst method = String(error.context?.request?.method ?? '').toUpperCase();\nconst text = [error.message, error.description].filter(Boolean).join(' ');\n\nconst notProcessed =\n  ['ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN', 'EPIPE', '429', '503'].includes(code) ||\n  /refused the connection|closed unexpectedly|socket hang up|too many requests|service unavailable/i.test(text);\nconst ambiguous = ['500', '502', '504', 'ETIMEDOUT', 'ECONNABORTED', 'ESOCKETTIMEDOUT'].includes(code) || /timed out|timeout/i.test(text);\nconst safeRead = ambiguous && ['GET', 'HEAD'].includes(method);\nconst retryable = (notProcessed || safeRead) && execution.mode !== 'manual';\n\nreturn [{\n  json: {\n    workflowId: workflow.id ?? '',\n    workflowName: workflow.name ?? 'unknown workflow',\n    executionId: String(execution.id ?? ''),\n    // Retries of a retry always restart from the original failed run.\n    rootExecutionId: String(execution.retryOf ?? execution.id ?? ''),\n    executionUrl: execution.url ?? '',\n    node: execution.lastNodeExecuted ?? error.node?.name ?? 'unknown node',\n    message: String(error.message ?? 'Unknown error').slice(0, 500),\n    retryable,\n    reason: retryable ? 'transient' : ambiguous ? 'ambiguous failure: check for duplicates before re-running' : 'permanent error',\n  },\n}];"
+        "jsCode": "// Retry only when it is safe:\n// - the request did not take effect: the connection was refused, the host name was not resolved,\n//   or the service answered 429 (too many requests) or 503 (unavailable);\n// - or the failed request was a read (GET), which can be repeated whatever happened.\n// After a dropped connection, a timeout or another 5xx a write may have gone through already, so that\n// goes to the dead-letter log.\nconst { execution = {}, workflow = {} } = $('On workflow error').first().json;\nconst error = execution.error ?? {};\n// n8n puts the HTTP status or the network error code (ECONNRESET, ...) into httpCode.\nconst code = String(error.httpCode ?? '');\nconst method = String(error.context?.request?.method ?? '').toUpperCase();\nconst text = [error.message, error.description].filter(Boolean).join(' ');\n\n// The text decides only when there is no code.\nconst notProcessed = code\n  ? ['ECONNREFUSED', 'EAI_AGAIN', '429', '503'].includes(code)\n  : /refused the connection|too many requests|service unavailable/i.test(text);\nconst ambiguous =\n  !notProcessed &&\n  (['500', '502', '504', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ECONNABORTED', 'ESOCKETTIMEDOUT'].includes(code) ||\n    /closed unexpectedly|socket hang up|timed out|timeout/i.test(text));\nconst safeRead = ambiguous && ['GET', 'HEAD'].includes(method);\nconst retryable = (notProcessed || safeRead) && execution.mode !== 'manual';\n\nreturn [{\n  json: {\n    workflowId: workflow.id ?? '',\n    workflowName: workflow.name ?? 'unknown workflow',\n    executionId: String(execution.id ?? ''),\n    executionUrl: execution.url ?? '',\n    node: execution.lastNodeExecuted ?? error.node?.name ?? 'unknown node',\n    message: String(error.message ?? 'Unknown error').slice(0, 500),\n    retryable,\n    reason: retryable ? 'transient' : ambiguous ? 'ambiguous failure: check for duplicates before re-running' : 'permanent error',\n  },\n}];"
       },
       "id": "d99623e9-e75a-43cd-a4fc-dd5d3fe6afcd"
     },
@@ -82,7 +82,7 @@
             },
             {
               "name": "limit",
-              "value": "100"
+              "value": "250"
             }
           ]
         },
@@ -108,7 +108,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "// Attempts are counted from n8n itself (failed runs whose retryOf is the original run), so the\n// retry loop keeps working even when the service that failed is the spreadsheet.\nconst f = $('Classify failure').first().json;\nconst maxAttempts = $('Load settings').first().json.settings.retryMaxAttempts;\nconst baseSeconds = $('Load settings').first().json.settings.retryBaseSeconds;\nconst execution = $('On workflow error').first().json.execution ?? {};\nconst retries = new Set(($json.data ?? []).filter((run) => String(run.retryOf ?? '') === f.rootExecutionId).map((run) => String(run.id)));\nif (execution.retryOf) retries.add(String(execution.id));\nconst attempts = retries.size;\nconst retry = f.retryable && attempts < maxAttempts;\nreturn [{\n  json: {\n    ...f,\n    attempts,\n    retry,\n    delaySeconds: baseSeconds * 2 ** attempts,\n    reason: f.retryable && !retry ? 'gave up after ' + attempts + ' retries' : f.reason,\n  },\n}];"
+        "jsCode": "// A retry points (retryOf) at the failed run it continues, so the steps back to the first run are the\n// attempts so far. They are counted from n8n itself, so the retry loop keeps working even when the\n// service that failed is the spreadsheet.\nconst f = $('Classify failure').first().json;\nconst maxAttempts = $('Load settings').first().json.settings.retryMaxAttempts;\nconst baseSeconds = $('Load settings').first().json.settings.retryBaseSeconds;\nconst failedRuns = new Map(($json.data ?? []).map((run) => [String(run.id), run]));\nlet rootExecutionId = f.executionId;\nlet attempts = 0;\nlet counted = true;\nlet previous = $('On workflow error').first().json.execution?.retryOf;\nwhile (previous && attempts < maxAttempts) {\n  attempts += 1;\n  rootExecutionId = String(previous);\n  // Without the previous run the count is unknown, and retrying on a wrong count could go on forever.\n  counted = failedRuns.has(rootExecutionId);\n  previous = failedRuns.get(rootExecutionId)?.retryOf;\n}\nconst retry = f.retryable && counted && attempts < maxAttempts;\nconst stopped = counted || attempts >= maxAttempts ? 'gave up after ' + attempts + ' retries' : 'could not count the earlier retries';\nreturn [{\n  json: {\n    ...f,\n    rootExecutionId,\n    attempts,\n    retry,\n    delaySeconds: baseSeconds * 2 ** attempts,\n    reason: f.retryable && !retry ? stopped : f.reason,\n  },\n}];"
       },
       "id": "641a0e4a-3487-4b9d-af38-8bec47022897"
     },
@@ -213,7 +213,7 @@
       "typeVersion": 4.2,
       "parameters": {
         "method": "POST",
-        "url": "={{ $('Load settings').first().json.settings.n8nApiBaseUrl }}/executions/{{ $('Count attempts').first().json.rootExecutionId }}/retry",
+        "url": "={{ $('Load settings').first().json.settings.n8nApiBaseUrl }}/executions/{{ $('Count attempts').first().json.executionId }}/retry",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendHeaders": true,
@@ -221,7 +221,7 @@
           "parameters": [
             {
               "name": "Idempotency-Key",
-              "value": "={{ 'retry-' + $('Count attempts').first().json.rootExecutionId + '-' + ($('Count attempts').first().json.attempts + 1) }}"
+              "value": "={{ 'retry-' + $('Count attempts').first().json.executionId }}"
             }
           ]
         },
@@ -247,7 +247,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "const f = $json;\nconst esc = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn [{\n  json: {\n    ...f,\n    slack: {\n      text: 'Workflow failed: ' + f.workflowName,\n      blocks: [\n        { type: 'section', text: { type: 'mrkdwn', text: '*Workflow failed:* ' + f.workflowName + '\\n*Node:* ' + f.node + '\\n*Error:* ' + f.message + '\\n*Why not retried:* ' + f.reason } },\n        { type: 'section', text: { type: 'mrkdwn', text: '<' + f.executionUrl + '|Open execution ' + f.executionId + '>' } },\n      ],\n    },\n    telegram: '<b>Workflow failed:</b> ' + esc(f.workflowName) + '\\n<b>Node:</b> ' + esc(f.node) + '\\n' + esc(f.message) + '\\n' + esc(f.reason) + '\\n<a href=\"' + esc(f.executionUrl) + '\">Open execution ' + esc(f.executionId) + '</a>',\n  },\n}];"
+        "jsCode": "const f = $json;\nconst esc = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn [{\n  json: {\n    ...f,\n    slack: {\n      unfurl_links: false,\n      unfurl_media: false,\n      text: 'Workflow failed: ' + esc(f.workflowName),\n      blocks: [\n        { type: 'section', text: { type: 'mrkdwn', text: '*Workflow failed:* ' + esc(f.workflowName) + '\\n*Node:* ' + esc(f.node) + '\\n*Error:* ' + esc(f.message) + '\\n*Why not retried:* ' + esc(f.reason) } },\n        { type: 'section', text: { type: 'mrkdwn', text: '<' + f.executionUrl + '|Open execution ' + f.executionId + '>' } },\n      ],\n    },\n    telegram: '<b>Workflow failed:</b> ' + esc(f.workflowName) + '\\n<b>Node:</b> ' + esc(f.node) + '\\n' + esc(f.message) + '\\n' + esc(f.reason) + '\\n<a href=\"' + esc(f.executionUrl) + '\">Open execution ' + esc(f.executionId) + '</a>',\n  },\n}];"
       },
       "id": "4fe78794-686b-4e69-aece-b02c95a6e9c3"
     },

@@ -7,8 +7,8 @@ describe('global error workflow', () => {
   beforeEach(() => mock.reset())
 
   it('retries a transient failure with backoff and the retry finishes the run', async () => {
-    // The first append to the Leads sheet drops the connection; the next one works.
-    await mock.fault({ service: 'sheets', pathIncludes: 'Leads', status: 'reset', times: 1 })
+    // The first append to the Leads sheet is refused; the next one works.
+    await mock.fault({ service: 'sheets', pathIncludes: 'Leads', status: 503, times: 1 })
     const startedAt = new Date(Date.now() - 2000).toISOString()
     await postWebhook('lead-capture', SAMPLE_PAYLOADS.leadCold)
 
@@ -35,6 +35,62 @@ describe('global error workflow', () => {
     // The retry starts at the failed node: the lead was qualified once, not twice.
     expect(state.llm.calls.filter((c) => c.task === 'lead qualification')).toHaveLength(1)
     expect(state.mail.drafts).toHaveLength(1)
+  })
+
+  it('continues from the latest failed run, so a second failure does not repeat finished steps', async () => {
+    await mock.fault({ service: 'crm', pathIncludes: '/deals', status: 503, times: 1 })
+    await mock.fault({ service: 'slack', status: 503, times: 1 })
+    await postWebhook('lead-capture', SAMPLE_PAYLOADS.leadHot)
+
+    await waitFor('the reply draft of the finished run', async () => (await mock.state()).mail.drafts.length > 0)
+    await settle()
+
+    const state = await mock.state()
+    const retryLog = rowsOf(state.sheets.RetryLog)
+    expect(retryLog.map((r) => [r.node, r.attempt])).toEqual([
+      ['CRM: create deal', '1'],
+      ['Slack: hot lead alert', '2'],
+    ])
+    expect(retryLog[1]?.root_execution_id).toBe(retryLog[0]?.root_execution_id)
+    expect(retryLog[1]?.execution_id).not.toBe(retryLog[0]?.execution_id)
+    expect(state.crm.deals).toHaveLength(1)
+    expect(state.slack.messages).toHaveLength(1)
+    expect(state.telegram.messages).toHaveLength(1)
+    expect(rowsOf(state.sheets.Leads)).toHaveLength(1)
+    expect(state.mail.drafts).toHaveLength(1)
+  })
+
+  it('repeats only the invoice that failed when one run handles several', async () => {
+    await mock.deliverInvoice('brightloom', 'billing@brightloom-supply.test', 'First')
+    await mock.deliverInvoice('kestrel', 'invoices@kestrel-hosting.test', 'Second')
+    await mock.deliverInvoice('brightloom', 'billing@brightloom-supply.test', 'Third')
+    // The first row and, in the retry, the Slack note about the second invoice are refused once.
+    await mock.fault({ service: 'sheets', pathIncludes: 'Invoices', status: 503, times: 1 })
+    await mock.fault({ service: 'slack', status: 503, times: 1 })
+    await postWebhook('invoice-inbox/check')
+
+    await waitFor('the third invoice', async () => (await mock.state()).mail.sent.length >= 2)
+    await settle()
+
+    const state = await mock.state()
+    const rows = rowsOf(state.sheets.Invoices)
+    expect(rows.map((r) => r.invoice_number)).toEqual(['INV-2026-0412', 'KCH-88213', 'INV-2026-0412'])
+    expect(new Set(rows.map((r) => r.message_id)).size).toBe(3)
+    expect(state.mail.sent).toHaveLength(2)
+    expect(state.slack.messages).toHaveLength(1)
+    expect(rowsOf(state.sheets.RetryLog).map((r) => r.attempt)).toEqual(['1', '2'])
+  })
+
+  it('does not repeat a write after a dropped connection, because it may have gone through', async () => {
+    await mock.fault({ service: 'sheets', pathIncludes: 'Leads', status: 'reset', times: 1 })
+    await postWebhook('lead-capture', SAMPLE_PAYLOADS.leadCold)
+
+    const dead = await waitFor('dead-letter row', async () => rowsOf((await mock.state()).sheets.DeadLetter)[0])
+    expect(dead).toMatchObject({ node: 'Sheets: log lead', reason: 'ambiguous failure: check for duplicates before re-running', attempts: '0' })
+    await settle()
+    const state = await mock.state()
+    expect(rowsOf(state.sheets.RetryLog)).toHaveLength(0)
+    expect(rowsOf(state.sheets.Leads)).toHaveLength(0)
   })
 
   it('sends a permanent failure straight to the dead-letter log and alerts with the execution link', async () => {

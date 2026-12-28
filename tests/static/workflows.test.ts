@@ -102,6 +102,24 @@ describe.each(workflows)('$file', ({ file, raw }) => {
     }
   })
 
+  it('asks for a key on every webhook that strangers have no reason to call', () => {
+    // The website form is public by nature; the approval links carry their own one-time token.
+    const open = ['lead-capture', 'invoice-approval']
+    for (const node of wf.nodes.filter((n) => n.type === 'n8n-nodes-base.webhook')) {
+      const isOpen = open.includes(String(node.parameters.path))
+      expect(node.parameters.authentication, node.name).toBe(isOpen ? undefined : 'headerAuth')
+      expect(node.credentials?.httpHeaderAuth?.id, node.name).toBe(isOpen ? undefined : CREDENTIALS.webhook.id)
+    }
+  })
+
+  it('writes to Sheets as plain text and to Slack without link previews', () => {
+    for (const node of wf.nodes.filter((n) => n.type === 'n8n-nodes-base.httpRequest')) {
+      const text = JSON.stringify(node.parameters)
+      if (text.includes('valueInputOption')) expect(text, node.name).toContain('"value":"RAW"')
+      if (text.includes('chat.postMessage')) expect(text, node.name).toContain('unfurl_links: false, unfurl_media: false')
+    }
+  })
+
   it('reports failures to the global error workflow', () => {
     if (wf.id === ERROR_WORKFLOW_ID) {
       expect(wf.nodes.some((n) => n.type === 'n8n-nodes-base.errorTrigger')).toBe(true)

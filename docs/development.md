@@ -1,11 +1,11 @@
 # Development without Docker
 
-Everything runs in Docker with `docker compose up` (see the README). To work on the code on your own machine you need Node 24 (n8n 2.45 needs `>=24`) and Chrome for the UI tests.
+Everything runs in Docker with `docker compose up` (see the README). To work on the code on your own machine you need Node 24 (n8n 2.50 needs `>=24`) and Chrome for the UI tests.
 
 
 ```bash
 npm ci                 # project tooling
-npm run setup:n8n      # n8n 2.45.3 into tools/n8n (large; node_modules is gitignored)
+npm run setup:n8n      # n8n 2.50.20 into tools/n8n (large; node_modules is gitignored)
 npm run build:workflows
 npm run demo           # mocks on :3202, n8n on :5679, workflows imported and active
 ```
@@ -16,9 +16,9 @@ them and puts two sample invoices in the mock mailbox. Then:
 
 ```bash
 curl -X POST http://localhost:5679/webhook/lead-capture -H "content-type: application/json" -d @samples/01-lead-capture/hot-lead.json
-curl -X POST http://localhost:5679/webhook/invoice-inbox/check
-curl -X POST http://localhost:5679/webhook/support-ticket -H "content-type: application/json" -d @samples/03-support-triage/billing-en.json
-curl -X POST http://localhost:5679/webhook/ads-report/run -H "content-type: application/json" -d @samples/04-ads-report/run-for-date.json
+curl -X POST http://localhost:5679/webhook/invoice-inbox/check -H "x-webhook-key: demo-webhook-key"
+curl -X POST http://localhost:5679/webhook/support-ticket -H "x-webhook-key: demo-webhook-key" -H "content-type: application/json" -d @samples/03-support-triage/billing-en.json
+curl -X POST http://localhost:5679/webhook/ads-report/run -H "x-webhook-key: demo-webhook-key" -H "content-type: application/json" -d @samples/04-ads-report/run-for-date.json
 ```
 
 …and watch the results at <http://127.0.0.1:3202/__inspector/> or in the n8n editor at <http://localhost:5679>.

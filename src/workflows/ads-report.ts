@@ -133,7 +133,7 @@ export function adsReport(): N8nWorkflow {
     typeVersion: 1.2,
     parameters: { rule: { interval: [{ field: 'cronExpression', expression: '30 7 * * *' }] } },
   })
-  const runNow = wf.add(webhook('Run report now', [0, 1], { path: 'ads-report/run', respond: 'lastNode' }))
+  const runNow = wf.add(webhook('Run report now', [0, 1], { path: 'ads-report/run', respond: 'immediately', requireKey: true }))
   const pickDate = wf.add(code('Pick report date', [1, 0.5], PICK_DATE))
   const settings = wf.add(
     settingsNode('Load settings', [2, 0.5], [
@@ -187,7 +187,7 @@ export function adsReport(): N8nWorkflow {
       method: 'POST',
       url: `={{ ${S('sheetsBaseUrl')} }}/v4/spreadsheets/{{ ${S('spreadsheetId')} }}/values/{{ encodeURIComponent('AdsDaily!A:K') }}:append`,
       credential: 'sheets',
-      query: { valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS' },
+      query: { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' },
       jsonBody: `{ values: [[
         ${KPIS}.date, ${KPIS}.totals.spend, ${KPIS}.totals.impressions, ${KPIS}.totals.clicks, ${KPIS}.totals.ctr,
         ${KPIS}.totals.cpc, ${KPIS}.totals.conversions, ${KPIS}.totals.cpa, ${KPIS}.totals.revenue, ${KPIS}.totals.roas,
@@ -195,19 +195,9 @@ export function adsReport(): N8nWorkflow {
       ]] }`,
     }),
   )
-  const result = wf.add(
-    code(
-      'Report result',
-      [11.5, 0.5],
-      `
-const k = ${KPIS};
-return [{ json: { date: k.date, headline: $('AI: write summary').first().json.output.headline, totals: k.totals } }];
-`,
-    ),
-  )
 
   wf.connect(schedule, pickDate)
   wf.connect(runNow, pickDate)
-  wf.chain(pickDate, settings, campaigns, prior, compute, summary, format, tg, mail, log, result)
+  wf.chain(pickDate, settings, campaigns, prior, compute, summary, format, tg, mail, log)
   return wf.build()
 }

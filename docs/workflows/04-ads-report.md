@@ -12,14 +12,14 @@ File: [`workflows/04-ads-report.json`](../../workflows/04-ads-report.json) · id
 4. **AI: write summary** returns a headline, highlights and next steps, using only those numbers.
 5. The note goes to Telegram (HTML, escaped) and by email with a per-campaign table; the day's totals are
    appended to the *AdsDaily* sheet.
-6. The on-demand webhook answers with `{ date, headline, totals }` when the run is done.
+6. The on-demand webhook answers `202` at once and never returns the numbers; the report goes to Telegram and email.
 
 ## Trigger
 
 | Trigger | Notes |
 | --- | --- |
 | Schedule | cron `30 7 * * *` |
-| Webhook | `POST /webhook/ads-report/run` with optional `{ "date": "YYYY-MM-DD" }` for backfills |
+| Webhook | `POST /webhook/ads-report/run` with optional `{ "date": "YYYY-MM-DD" }` for backfills; needs the `X-Webhook-Key` header |
 
 ## Settings
 
@@ -35,6 +35,7 @@ File: [`workflows/04-ads-report.json`](../../workflows/04-ads-report.json) · id
 | Pack - Telegram bot | Telegram | report message |
 | Pack - Mail API token | Header Auth | report email |
 | Pack - Google Sheets token | Header Auth | KPI log |
+| Pack - Webhook key | Header Auth (`X-Webhook-Key`) | the on-demand webhook |
 
 ## Sample payloads
 
@@ -43,7 +44,7 @@ and `run-for-yesterday.json` (empty body).
 
 ```bash
 curl -X POST http://localhost:5679/webhook/ads-report/run \
-  -H "content-type: application/json" -d @samples/04-ads-report/run-for-date.json
+  -H "x-webhook-key: demo-webhook-key" -H "content-type: application/json" -d @samples/04-ads-report/run-for-date.json
 ```
 
 The mock returns deterministic numbers for four fictional campaigns, so the same date always gives the same report.

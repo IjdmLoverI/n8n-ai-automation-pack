@@ -12,7 +12,7 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "parameters": {
-        "content": "## Invoice inbox to accounting\n1. Every 5 minutes (or on demand) new mail in the *invoices* mailbox is fetched and flagged as seen.\n2. Each PDF attachment is read, and Claude extracts vendor, number, dates, currency, totals and line items.\n3. A Code node checks the arithmetic. Clean invoices wait for approval, the rest are flagged for review.\n4. A row goes to the accounting sheet; the approver gets approve/reject links (one-time token).\n5. Clicking a link records the decision in the sheet and confirms it in Slack.",
+        "content": "## Invoice inbox to accounting\n1. Every 5 minutes (or on demand) new mail in the *invoices* mailbox is fetched and flagged as seen.\n2. The PDF attachments are handled one by one: Claude extracts vendor, number, dates, currency, totals and line items.\n3. A Code node checks the arithmetic. Clean invoices wait for approval, the rest are flagged for review.\n4. A row goes to the accounting sheet; the approver gets approve/reject links (one-time token).\n5. A link opens a page with a button. Pressing the button records the decision in the sheet and confirms it in Slack.",
         "width": 600,
         "height": 300,
         "color": 6
@@ -51,6 +51,7 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "invoice-inbox/check",
+        "authentication": "headerAuth",
         "responseMode": "onReceived",
         "options": {
           "responseCode": {
@@ -60,6 +61,12 @@
             }
           },
           "responseData": "{\"status\":\"accepted\"}"
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "packCredWebhookK",
+          "name": "Pack - Webhook key"
         }
       },
       "id": "40d1f17e-ca3c-44b2-ad01-93dec745e4c7"
@@ -117,9 +124,23 @@
       "id": "41f44f1f-76f2-4590-ae58-c9dac29d0851"
     },
     {
-      "name": "Mail: download attachment",
+      "name": "One invoice at a time",
       "position": [
         960,
+        90
+      ],
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "db16647c-8fba-4620-ac44-aeacb8cf46b8"
+    },
+    {
+      "name": "Mail: download attachment",
+      "position": [
+        1200,
         90
       ],
       "type": "n8n-nodes-base.httpRequest",
@@ -151,7 +172,7 @@
     {
       "name": "Read PDF text",
       "position": [
-        1200,
+        1440,
         90
       ],
       "type": "n8n-nodes-base.extractFromFile",
@@ -166,7 +187,7 @@
     {
       "name": "AI: extract invoice fields",
       "position": [
-        1440,
+        1680,
         90
       ],
       "type": "@n8n/n8n-nodes-langchain.chainLlm",
@@ -195,7 +216,7 @@
     {
       "name": "AI: extract invoice fields - model",
       "position": [
-        1368,
+        1608,
         270
       ],
       "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
@@ -223,7 +244,7 @@
     {
       "name": "AI: extract invoice fields - schema",
       "position": [
-        1560,
+        1800,
         270
       ],
       "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
@@ -237,7 +258,7 @@
     {
       "name": "Check totals and dates",
       "position": [
-        1800,
+        2040,
         90
       ],
       "type": "n8n-nodes-base.code",
@@ -251,7 +272,7 @@
     {
       "name": "Generate approval token",
       "position": [
-        2040,
+        2280,
         90
       ],
       "type": "n8n-nodes-base.crypto",
@@ -267,7 +288,7 @@
     {
       "name": "Sheets: add accounting row",
       "position": [
-        2280,
+        2520,
         90
       ],
       "type": "n8n-nodes-base.httpRequest",
@@ -306,7 +327,7 @@
     {
       "name": "Ready for approval?",
       "position": [
-        2520,
+        2760,
         90
       ],
       "type": "n8n-nodes-base.if",
@@ -340,7 +361,7 @@
     {
       "name": "Write approval request",
       "position": [
-        2760,
+        3000,
         0
       ],
       "type": "n8n-nodes-base.code",
@@ -354,7 +375,7 @@
     {
       "name": "Mail: send approval request",
       "position": [
-        3000,
+        3240,
         0
       ],
       "type": "n8n-nodes-base.httpRequest",
@@ -380,7 +401,7 @@
     {
       "name": "Slack: invoice needs review",
       "position": [
-        2760,
+        3000,
         216
       ],
       "type": "n8n-nodes-base.httpRequest",
@@ -392,7 +413,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ channel: $('Load settings').first().json.settings.financeChannel, text: 'Invoice ' + ($('Generate approval token').item.json.invoice.invoice_number ?? '(no number)') + ' from ' + ($('Generate approval token').item.json.invoice.vendor ?? 'unknown vendor') + ' needs review: ' + $('Generate approval token').item.json.issues.join('; ') }) }}",
+        "jsonBody": "={{ JSON.stringify({ channel: $('Load settings').first().json.settings.financeChannel, unfurl_links: false, unfurl_media: false, text: 'Invoice ' + String($('Generate approval token').item.json.invoice.invoice_number ?? '(no number)').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + ' from ' + String($('Generate approval token').item.json.invoice.vendor ?? 'unknown vendor').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + ' needs review: ' + String($('Generate approval token').item.json.issues.join('; ')).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }) }}",
         "options": {}
       },
       "credentials": {
@@ -404,21 +425,38 @@
       "id": "ceef81c4-9be8-4c70-a02a-9b20ea6c150c"
     },
     {
-      "name": "Approval link clicked",
+      "name": "Approval link opened",
       "position": [
         0,
-        576
+        504
       ],
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.2,
-      "webhookId": "c2457840-df79-4818-a030-55f44c3b2330",
+      "webhookId": "3ffccada-d44b-473e-a369-f10bfd7b5622",
       "parameters": {
         "httpMethod": "GET",
         "path": "invoice-approval",
         "responseMode": "responseNode",
         "options": {}
       },
-      "id": "be6247a8-18d1-4209-a070-4e9e907a60c8"
+      "id": "435baeb0-0d9d-4517-ae38-7cdcd42688a7"
+    },
+    {
+      "name": "Decision button pressed",
+      "position": [
+        0,
+        684
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "webhookId": "eb7d35a1-4b2d-46ab-adce-7cbfaba3966f",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice-approval",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "693ab2a9-a2b2-457e-a7d1-22590245b514"
     },
     {
       "name": "Load approval settings",
@@ -468,7 +506,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "// The approval link carries the invoice number and a one-time token stored in the Invoices sheet.\nconst query = $('Approval link clicked').first().json.query ?? {};\nconst rows = $json.values ?? [];\nconst [header = [], ...data] = rows;\nconst col = (name) => header.indexOf(name);\nconst index = data.findIndex((row) =>\n  row[col('invoice_number')] === query.invoice &&\n  row[col('approval_token')] === query.token &&\n  query.token &&\n  row[col('status')] === 'pending_approval'\n);\nconst decision = query.decision === 'approve' ? 'approved' : query.decision === 'reject' ? 'rejected' : null;\nreturn [{\n  json: {\n    found: index !== -1 && decision !== null,\n    decision,\n    invoiceNumber: query.invoice ?? '',\n    // +2: one for the header row, one because sheet rows start at 1.\n    rowNumber: index + 2,\n    vendor: index === -1 ? '' : data[index][col('vendor')],\n    total: index === -1 ? '' : data[index][col('total')] + ' ' + data[index][col('currency')],\n  },\n}];"
+        "jsCode": "// The approval link carries the invoice number and a one-time token stored in the Invoices sheet.\nconst query = $('Load approval settings').first().json.query ?? {};\nconst rows = $json.values ?? [];\nconst [header = [], ...data] = rows;\nconst col = (name) => header.indexOf(name);\nconst index = data.findIndex((row) =>\n  row[col('invoice_number')] === query.invoice &&\n  row[col('approval_token')] === query.token &&\n  query.token &&\n  row[col('status')] === 'pending_approval'\n);\nconst decision = query.decision === 'approve' ? 'approved' : query.decision === 'reject' ? 'rejected' : null;\n// These values come from the PDF and are shown in Slack and on the HTML pages.\nconst escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn [{\n  json: {\n    found: index !== -1 && decision !== null,\n    decision,\n    action: decision === 'approved' ? 'Approve' : 'Reject',\n    invoiceNumber: escapeHtml(query.invoice ?? ''),\n    // +2: one for the header row, one because sheet rows start at 1.\n    rowNumber: index + 2,\n    vendor: index === -1 ? '' : escapeHtml(data[index][col('vendor')]),\n    total: index === -1 ? '' : escapeHtml(data[index][col('total')] + ' ' + data[index][col('currency')]),\n  },\n}];"
       },
       "id": "6b7ff370-822d-454f-a5ee-012a8f951f4c"
     },
@@ -508,10 +546,70 @@
       "id": "267319f6-8ca2-4bdc-aa7d-4b781d5e3336"
     },
     {
-      "name": "Sheets: record decision",
+      "name": "Button pressed?",
       "position": [
         1200,
         504
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f4997089-92e4-45a6-ad12-988590e2f94e",
+              "leftValue": "={{ $('Decision button pressed').isExecuted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "1a87804c-1a1c-4a5f-ab1a-314ba6e83671"
+    },
+    {
+      "name": "Show confirmation page",
+      "position": [
+        1440,
+        612
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "=<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{{ $('Match link to invoice').first().json.action }} invoice</title></head><body style=\"font-family:system-ui;margin:3rem\"><h1>{{ $('Match link to invoice').first().json.action }} invoice {{ $('Match link to invoice').first().json.invoiceNumber }}?</h1><p>{{ $('Match link to invoice').first().json.vendor }}, {{ $('Match link to invoice').first().json.total }}</p><form method=\"post\"><button style=\"font:inherit;padding:0.6rem 1.2rem\">{{ $('Match link to invoice').first().json.action }} invoice</button></form></body></html>",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "a9451b78-aa1f-4c5c-a8e1-89c764ad94f0"
+    },
+    {
+      "name": "Sheets: record decision",
+      "position": [
+        1440,
+        432
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -545,8 +643,8 @@
     {
       "name": "Slack: confirm decision",
       "position": [
-        1440,
-        504
+        1680,
+        432
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -557,7 +655,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ channel: $('Load approval settings').first().json.settings.financeChannel, text: 'Invoice ' + $('Match link to invoice').first().json.invoiceNumber + ' (' + $('Match link to invoice').first().json.vendor + ', ' + $('Match link to invoice').first().json.total + ') was ' + $('Match link to invoice').first().json.decision + ' via the approval link.' }) }}",
+        "jsonBody": "={{ JSON.stringify({ channel: $('Load approval settings').first().json.settings.financeChannel, unfurl_links: false, unfurl_media: false, text: 'Invoice ' + $('Match link to invoice').first().json.invoiceNumber + ' (' + $('Match link to invoice').first().json.vendor + ', ' + $('Match link to invoice').first().json.total + ') was ' + $('Match link to invoice').first().json.decision + ' via the approval link.' }) }}",
         "options": {}
       },
       "credentials": {
@@ -571,8 +669,8 @@
     {
       "name": "Show decision page",
       "position": [
-        1680,
-        504
+        1920,
+        432
       ],
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.5,
@@ -690,6 +788,18 @@
       "main": [
         [
           {
+            "node": "One invoice at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One invoice at a time": {
+      "main": [
+        [],
+        [
+          {
             "node": "Mail: download attachment",
             "type": "main",
             "index": 0
@@ -792,7 +902,40 @@
         ]
       ]
     },
-    "Approval link clicked": {
+    "Mail: send approval request": {
+      "main": [
+        [
+          {
+            "node": "One invoice at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: invoice needs review": {
+      "main": [
+        [
+          {
+            "node": "One invoice at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval link opened": {
+      "main": [
+        [
+          {
+            "node": "Load approval settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision button pressed": {
       "main": [
         [
           {
@@ -840,7 +983,7 @@
       "main": [
         [
           {
-            "node": "Sheets: record decision",
+            "node": "Button pressed?",
             "type": "main",
             "index": 0
           }
@@ -848,6 +991,24 @@
         [
           {
             "node": "Show invalid link page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Button pressed?": {
+      "main": [
+        [
+          {
+            "node": "Sheets: record decision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show confirmation page",
             "type": "main",
             "index": 0
           }

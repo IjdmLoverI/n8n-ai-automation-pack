@@ -14,8 +14,10 @@ File: [`workflows/01-lead-capture.json`](../../workflows/01-lead-capture.json) Â
    If two submissions race past the search, HubSpot answers `409 Contact already exists. Existing ID: â€¦`;
    the workflow reads that id and updates the existing contact instead of failing.
 6. Leads at or above `HOT_LEAD_SCORE` (default 70) get a deal associated with the contact, a Slack alert
-   (incoming webhook) and a Telegram alert (HTML, user input escaped).
-7. Every lead is appended to the *Leads* sheet with score, intent, summary, CRM id, status and execution id.
+   (incoming webhook) and a Telegram alert (HTML); user input is escaped in both. The deal gets an amount when the
+   budget field names one (`$25,000`, `12k`); a range or several numbers leave it empty.
+7. Every lead is appended to the *Leads* sheet as plain text, with score, intent, summary, CRM id, status and
+   execution id.
 8. **AI: draft reply** writes a short first reply, saved as a draft in the mailbox for a person to send.
 
 ## Trigger

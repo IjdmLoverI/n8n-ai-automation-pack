@@ -1,9 +1,11 @@
-import { addAiStep, code, http, ifNode, respond, settingsNode, sticky, webhook } from '../builder/nodes.ts'
+import { addAiStep, code, http, ifNode, respond, settingsNode, SLACK_NO_PREVIEWS, slackEscape, sticky, webhook } from '../builder/nodes.ts'
 import { WorkflowBuilder, type N8nWorkflow } from '../builder/workflow.ts'
 import { ERROR_WORKFLOW_ID, WORKFLOW_IDS } from './ids.ts'
 
 const S = (key: string) => `$('Load settings').first().json.settings.${key}`
 const A = (key: string) => `$('Load approval settings').first().json.settings.${key}`
+const INVOICE = "$('Generate approval token').item.json"
+const MATCH = "$('Match link to invoice').first().json"
 
 const LIST_ATTACHMENTS = `
 // One item per PDF attachment, so a mail with two invoices produces two rows.
@@ -53,7 +55,7 @@ return {
 
 const FIND_ROW = `
 // The approval link carries the invoice number and a one-time token stored in the Invoices sheet.
-const query = $('Approval link clicked').first().json.query ?? {};
+const query = $('Load approval settings').first().json.query ?? {};
 const rows = $json.values ?? [];
 const [header = [], ...data] = rows;
 const col = (name) => header.indexOf(name);
@@ -64,15 +66,18 @@ const index = data.findIndex((row) =>
   row[col('status')] === 'pending_approval'
 );
 const decision = query.decision === 'approve' ? 'approved' : query.decision === 'reject' ? 'rejected' : null;
+// These values come from the PDF and are shown in Slack and on the HTML pages.
+const escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 return [{
   json: {
     found: index !== -1 && decision !== null,
     decision,
-    invoiceNumber: query.invoice ?? '',
+    action: decision === 'approved' ? 'Approve' : 'Reject',
+    invoiceNumber: escapeHtml(query.invoice ?? ''),
     // +2: one for the header row, one because sheet rows start at 1.
     rowNumber: index + 2,
-    vendor: index === -1 ? '' : data[index][col('vendor')],
-    total: index === -1 ? '' : data[index][col('total')] + ' ' + data[index][col('currency')],
+    vendor: index === -1 ? '' : escapeHtml(data[index][col('vendor')]),
+    total: index === -1 ? '' : escapeHtml(data[index][col('total')] + ' ' + data[index][col('currency')]),
   },
 }];
 `
@@ -92,10 +97,10 @@ export function invoiceInbox(): N8nWorkflow {
       `
 ## Invoice inbox to accounting
 1. Every 5 minutes (or on demand) new mail in the *invoices* mailbox is fetched and flagged as seen.
-2. Each PDF attachment is read, and Claude extracts vendor, number, dates, currency, totals and line items.
+2. The PDF attachments are handled one by one: Claude extracts vendor, number, dates, currency, totals and line items.
 3. A Code node checks the arithmetic. Clean invoices wait for approval, the rest are flagged for review.
 4. A row goes to the accounting sheet; the approver gets approve/reject links (one-time token).
-5. Clicking a link records the decision in the sheet and confirms it in Slack.`,
+5. A link opens a page with a button. Pressing the button records the decision in the sheet and confirms it in Slack.`,
       { width: 600, height: 300 },
       6,
     ),
@@ -108,7 +113,7 @@ export function invoiceInbox(): N8nWorkflow {
     typeVersion: 1.2,
     parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 5 }] } },
   })
-  const checkNow = wf.add(webhook('Check inbox now', [0, 1], { path: 'invoice-inbox/check', respond: 'immediately' }))
+  const checkNow = wf.add(webhook('Check inbox now', [0, 1], { path: 'invoice-inbox/check', respond: 'immediately', requireKey: true }))
   const settings = wf.add(
     settingsNode('Load settings', [1, 0.5], [
       { key: 'mailBaseUrl', env: 'MAIL_BASE_URL' },
@@ -130,8 +135,16 @@ export function invoiceInbox(): N8nWorkflow {
     }),
   )
   const list = wf.add(code('List PDF attachments', [3, 0.5], LIST_ATTACHMENTS))
+  // One invoice at a time: when a step fails, its retry repeats that step for this invoice only.
+  const loop = wf.add({
+    name: 'One invoice at a time',
+    position: [4, 0.5],
+    type: 'n8n-nodes-base.splitInBatches',
+    typeVersion: 3,
+    parameters: { batchSize: 1, options: {} },
+  })
   const download = wf.add(
-    http('Mail: download attachment', [4, 0.5], {
+    http('Mail: download attachment', [5, 0.5], {
       method: 'GET',
       url: `={{ ${S('mailBaseUrl')} }}/messages/{{ $json.messageId }}/attachments/{{ $json.attachment.id }}`,
       credential: 'mail',
@@ -141,25 +154,25 @@ export function invoiceInbox(): N8nWorkflow {
   )
   const readPdf = wf.add({
     name: 'Read PDF text',
-    position: [5, 0.5],
+    position: [6, 0.5],
     type: 'n8n-nodes-base.extractFromFile',
     typeVersion: 1,
     parameters: { operation: 'pdf', binaryPropertyName: 'data', options: {} },
   })
-  const extract = addAiStep(wf, 'AI: extract invoice fields', [6, 0.5], {
+  const extract = addAiStep(wf, 'AI: extract invoice fields', [7, 0.5], {
     prompt: 'invoiceExtraction',
     inputs: { invoiceText: '$json.text' },
   })
-  const validate = wf.add(code('Check totals and dates', [7.5, 0.5], VALIDATE, { perItem: true }))
+  const validate = wf.add(code('Check totals and dates', [8.5, 0.5], VALIDATE, { perItem: true }))
   const token = wf.add({
     name: 'Generate approval token',
-    position: [8.5, 0.5],
+    position: [9.5, 0.5],
     type: 'n8n-nodes-base.crypto',
     typeVersion: 1,
     parameters: { action: 'generate', dataPropertyName: 'approvalToken', encodingType: 'hex', stringLength: 32 },
   })
   const logRow = wf.add(
-    http('Sheets: add accounting row', [9.5, 0.5], {
+    http('Sheets: add accounting row', [10.5, 0.5], {
       method: 'POST',
       url: `={{ ${S('sheetsBaseUrl')} }}/v4/spreadsheets/{{ ${S('spreadsheetId')} }}/values/{{ encodeURIComponent('Invoices!A:O') }}:append`,
       credential: 'sheets',
@@ -173,16 +186,16 @@ export function invoiceInbox(): N8nWorkflow {
     }),
   )
   const route = wf.add(
-    ifNode('Ready for approval?', [10.5, 0.5], [
-      { left: "={{ $('Generate approval token').item.json.status }}", operator: { type: 'string', operation: 'equals' }, right: 'pending_approval' },
+    ifNode('Ready for approval?', [11.5, 0.5], [
+      { left: `={{ ${INVOICE}.status }}`, operator: { type: 'string', operation: 'equals' }, right: 'pending_approval' },
     ]),
   )
   const prepare = wf.add(
     code(
       'Write approval request',
-      [11.5, 0],
+      [12.5, 0],
       `
-const item = $('Generate approval token').item.json;
+const item = ${INVOICE};
 const inv = item.invoice;
 const base = ${S('webhookBaseUrl')} + 'webhook/invoice-approval?invoice=' + encodeURIComponent(inv.invoice_number) + '&token=' + item.approvalToken;
 const lines = (inv.line_items ?? []).map((l) => '- ' + l.description + ': ' + l.quantity + ' x ' + l.unit_price.toFixed(2) + ' = ' + l.amount.toFixed(2));
@@ -200,7 +213,7 @@ return {
     ),
   )
   const mailApprover = wf.add(
-    http('Mail: send approval request', [12.5, 0], {
+    http('Mail: send approval request', [13.5, 0], {
       method: 'POST',
       url: `={{ ${S('mailBaseUrl')} }}/send`,
       credential: 'mail',
@@ -215,21 +228,25 @@ return {
     }),
   )
   const flag = wf.add(
-    http('Slack: invoice needs review', [11.5, 1.2], {
+    http('Slack: invoice needs review', [12.5, 1.2], {
       method: 'POST',
       url: `={{ ${S('slackApiBaseUrl')} }}/chat.postMessage`,
       credential: 'slackBot',
       jsonBody: `{
         channel: ${S('financeChannel')},
-        text: 'Invoice ' + ($('Generate approval token').item.json.invoice.invoice_number ?? '(no number)') +
-          ' from ' + ($('Generate approval token').item.json.invoice.vendor ?? 'unknown vendor') +
-          ' needs review: ' + $('Generate approval token').item.json.issues.join('; ')
+        ${SLACK_NO_PREVIEWS},
+        text: 'Invoice ' + ${slackEscape(`${INVOICE}.invoice.invoice_number ?? '(no number)'`)} +
+          ' from ' + ${slackEscape(`${INVOICE}.invoice.vendor ?? 'unknown vendor'`)} +
+          ' needs review: ' + ${slackEscape(`${INVOICE}.issues.join('; ')`)}
       }`,
     }),
   )
 
   // Approval branch: a second entry point in the same workflow.
-  const clicked = wf.add(webhook('Approval link clicked', [0, 3.2], { path: 'invoice-approval', method: 'GET', respond: 'responseNode' }))
+  // Opening the link (GET) only shows a page, because mail scanners and chat previews open links too.
+  // The button on that page sends the POST that decides.
+  const opened = wf.add(webhook('Approval link opened', [0, 2.8], { path: 'invoice-approval', method: 'GET', respond: 'responseNode' }))
+  const pressed = wf.add(webhook('Decision button pressed', [0, 3.8], { path: 'invoice-approval', method: 'POST', respond: 'responseNode' }))
   const approvalSettings = wf.add(
     settingsNode('Load approval settings', [1, 3.2], [
       { key: 'sheetsBaseUrl', env: 'SHEETS_BASE_URL' },
@@ -248,8 +265,18 @@ return {
   )
   const findRow = wf.add(code('Match link to invoice', [3, 3.2], FIND_ROW))
   const linkValid = wf.add(ifNode('Link valid?', [4, 3.2], [{ left: '={{ $json.found }}', operator: { type: 'boolean', operation: 'true' } }]))
+  const decided = wf.add(
+    ifNode('Button pressed?', [5, 2.8], [{ left: "={{ $('Decision button pressed').isExecuted }}", operator: { type: 'boolean', operation: 'true' } }]),
+  )
+  const ask = wf.add(
+    respond('Show confirmation page', [6, 3.4], {
+      code: 200,
+      html: true,
+      body: `=<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{{ ${MATCH}.action }} invoice</title></head><body style="font-family:system-ui;margin:3rem"><h1>{{ ${MATCH}.action }} invoice {{ ${MATCH}.invoiceNumber }}?</h1><p>{{ ${MATCH}.vendor }}, {{ ${MATCH}.total }}</p><form method="post"><button style="font:inherit;padding:0.6rem 1.2rem">{{ ${MATCH}.action }} invoice</button></form></body></html>`,
+    }),
+  )
   const record = wf.add(
-    http('Sheets: record decision', [5, 2.8], {
+    http('Sheets: record decision', [6, 2.4], {
       method: 'PUT',
       url: `={{ ${A('sheetsBaseUrl')} }}/v4/spreadsheets/{{ ${A('spreadsheetId')} }}/values/{{ encodeURIComponent('Invoices!L' + $json.rowNumber + ':O' + $json.rowNumber) }}`,
       credential: 'sheets',
@@ -258,15 +285,15 @@ return {
     }),
   )
   const confirm = wf.add(
-    http('Slack: confirm decision', [6, 2.8], {
+    http('Slack: confirm decision', [7, 2.4], {
       method: 'POST',
       url: `={{ ${A('slackApiBaseUrl')} }}/chat.postMessage`,
       credential: 'slackBot',
-      jsonBody: `{ channel: ${A('financeChannel')}, text: 'Invoice ' + $('Match link to invoice').first().json.invoiceNumber + ' (' + $('Match link to invoice').first().json.vendor + ', ' + $('Match link to invoice').first().json.total + ') was ' + $('Match link to invoice').first().json.decision + ' via the approval link.' }`,
+      jsonBody: `{ channel: ${A('financeChannel')}, ${SLACK_NO_PREVIEWS}, text: 'Invoice ' + ${MATCH}.invoiceNumber + ' (' + ${MATCH}.vendor + ', ' + ${MATCH}.total + ') was ' + ${MATCH}.decision + ' via the approval link.' }`,
     }),
   )
   const thanks = wf.add(
-    respond('Show decision page', [7, 2.8], {
+    respond('Show decision page', [8, 2.4], {
       code: 200,
       html: true,
       body: "=<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Invoice {{ $('Match link to invoice').first().json.decision }}</title></head><body style=\"font-family:system-ui;margin:3rem\"><h1>Invoice {{ $('Match link to invoice').first().json.invoiceNumber }} {{ $('Match link to invoice').first().json.decision }}</h1><p>The decision is recorded in the accounting sheet. You can close this tab.</p></body></html>",
@@ -282,14 +309,21 @@ return {
 
   wf.connect(schedule, settings)
   wf.connect(checkNow, settings)
-  wf.chain(settings, fetchMail, list, download, readPdf, extract, validate, token, logRow, route)
+  wf.chain(settings, fetchMail, list, loop)
+  wf.connect(loop, download, { output: 1 })
+  wf.chain(download, readPdf, extract, validate, token, logRow, route)
   wf.connect(route, prepare, { output: 0 })
   wf.connect(route, flag, { output: 1 })
-  wf.chain(prepare, mailApprover)
+  wf.chain(prepare, mailApprover, loop)
+  wf.connect(flag, loop)
 
-  wf.chain(clicked, approvalSettings, readSheet, findRow, linkValid)
-  wf.connect(linkValid, record, { output: 0 })
+  wf.connect(opened, approvalSettings)
+  wf.connect(pressed, approvalSettings)
+  wf.chain(approvalSettings, readSheet, findRow, linkValid)
+  wf.connect(linkValid, decided, { output: 0 })
   wf.connect(linkValid, invalid, { output: 1 })
+  wf.connect(decided, record, { output: 0 })
+  wf.connect(decided, ask, { output: 1 })
   wf.chain(record, confirm, thanks)
 
   return wf.build()
