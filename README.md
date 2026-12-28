@@ -86,7 +86,7 @@ deterministic: same input, same answer. To go live, change the base URLs and edi
 
 ## Tests
 
-Counts from the last CI run: lint and types clean, `static` 57, `unit` 55, `e2e` 22, `ui` 51 (desktop and phone).
+Counts from the last CI run: lint and types clean, `static` 67, `unit` 88, `e2e` 31, `ui` 51 (desktop and phone).
 The end-to-end suite starts real n8n and the mocks, fires every trigger and asserts on what the mocks received.
 CI runs the same checks on every push. Commands and details: [Development](docs/development.md).
 
